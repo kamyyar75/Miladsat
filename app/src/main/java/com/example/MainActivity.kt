@@ -292,6 +292,7 @@ fun SatLinkRootApp(
                                     bufferProfile = settings.bufferProfile,
                                     lastStreamUrl = settings.lastStreamUrl,
                                     diagnosticNote = diagnosticNote,
+                                    isRunningDiagnostics = isRunningDiagnostics,
                                     currentReceiverChannel = currentReceiverChannel,
                                     exoPlayerProvider = viewModel::getExoPlayer,
                                     onSearchChange = viewModel::updateChannelSearch,
@@ -307,6 +308,7 @@ fun SatLinkRootApp(
                                     onBufferProfileChange = viewModel::setBufferProfile,
                                     onWatchCurrentReceiverChannel = viewModel::watchCurrentReceiverChannel,
                                     onSwitchReceiverChannelDelta = viewModel::switchReceiverChannelDelta,
+                                    onRunDiagnostics = viewModel::runProtocolDiagnostics,
                                     onOpenQuickConnect = { showQuickConnect = true }
                                 )
                             }
@@ -316,6 +318,8 @@ fun SatLinkRootApp(
                                     telemetry = signalTelemetry,
                                     history = signalHistory,
                                     signalErrorFa = signalErrorFa,
+                                    diagnosticNote = diagnosticNote,
+                                    isRunningDiagnostics = isRunningDiagnostics,
                                     beeperEnabled = settings.signalBeeperEnabled,
                                     rooftopMode = settings.rooftopHighContrast,
                                     selectedSatellite = selectedSatellite,
@@ -332,6 +336,7 @@ fun SatLinkRootApp(
                                     onAddCustomTransponder = viewModel::addCustomTransponder,
                                     onDeleteCustomTransponder = viewModel::deleteCustomTransponder,
                                     onSelectCity = viewModel::setSelectedCity,
+                                    onRunDiagnostics = viewModel::runProtocolDiagnostics,
                                     onOpenQuickConnect = { showQuickConnect = true }
                                 )
                             }

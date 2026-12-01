@@ -193,5 +193,58 @@ class ExampleUnitTest {
         assertEquals(5, channels[0].number)
         assertEquals("Nasim HD", channels[0].name)
         assertTrue(channels[0].isHd)
+
+        val ciChannels = """{"data":[{"progid":702,"channelnumber":14,"progname":"gem_sports","sat":"Yahsat 52.5E","hd":true}]}"""
+        val parsedCi = GmScreenProtocolClient.parseAnyChannelPayload(ciChannels, testProfile)
+        assertEquals(1, parsedCi.size)
+        assertEquals("702", parsedCi[0].id)
+        assertEquals(14, parsedCi[0].number)
+        assertEquals("gem_sports", parsedCi[0].name)
+        assertTrue(parsedCi[0].isHd)
+    }
+
+    @Test
+    fun gmscreen_xml_array_channels_and_39WwijOog54a_magic_and_new_framings_work() {
+        val xmlChannels = """
+            <?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+            <Command request="0">
+              <array>
+                <ProgramId>11</ProgramId>
+                <ProgramIndex>1</ProgramIndex>
+                <ProgramName>IRIB TV1 HD</ProgramName>
+                <SatelliteName>Badr 26E</SatelliteName>
+              </array>
+              <array>
+                <ProgramId>12</ProgramId>
+                <ProgramIndex>2</ProgramIndex>
+                <ProgramName>IRIB TV3</ProgramName>
+                <SatelliteName>Badr 26E</SatelliteName>
+              </array>
+            </Command>
+        """.trimIndent()
+        val parsedXml = GmScreenProtocolClient.parseAnyChannelPayload(xmlChannels, testProfile)
+        assertEquals(2, parsedXml.size)
+        assertEquals("11", parsedXml[0].id)
+        assertEquals("IRIB TV1 HD", parsedXml[0].name)
+        assertTrue(parsedXml[0].isHd)
+        assertEquals("IRIB TV3", parsedXml[1].name)
+
+        // 108-byte G_MS_BROADCAST_INFO with magic "39WwijOog54a" + real model "MS-V600-Forever"
+        val plain = ByteArray(108)
+        System.arraycopy("39WwijOog54a".toByteArray(StandardCharsets.US_ASCII), 0, plain, 0, 12)
+        System.arraycopy("MS-V600-Forever".toByteArray(StandardCharsets.US_ASCII), 0, plain, 20, 15)
+        val fwdXor = ByteArray(108) { i -> (plain[i].toInt() xor 0x5B).toByte() }
+        val discoveredModel = GmScreenProtocolClient.decodeDiscoveryBytes(fwdXor)
+        assertEquals("MS-V600-Forever", discoveredModel)
+
+        // New outbound framings roundtrip cleanly
+        val testJson = """{"request":"14","ProductName":"ALi-Box"}"""
+        for (f in listOf(GmWireFraming.START_7_END_GCDH_JSON, GmWireFraming.GCDH_16_LE_ZLIB_JSON)) {
+            val frame = GmScreenProtocolClient.encodeFrame(testJson, f, commandHint = 14)
+            val decoded = GmScreenProtocolClient.readFramedPacket(BufferedInputStream(ByteArrayInputStream(frame)))
+            assertNotNull(decoded)
+            assertEquals(14, decoded?.msgType)
+            assertEquals(testJson, decoded?.text)
+        }
     }
 }

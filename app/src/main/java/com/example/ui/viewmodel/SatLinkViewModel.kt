@@ -310,8 +310,8 @@ class SatLinkViewModel(application: Application) : AndroidViewModel(application)
                     pingMs = rtt
                 )
                 _toastMessage.value = "اتصال به ${updated.name} ($modelInfo) برقرار شد"
+                _diagnosticNote.value = gmScreenClient.lastDiagnosticNote
                 refreshChannels()
-                refreshCurrentChannel()
             }.onFailure { err ->
                 val vpnOn = wifiHelper.isVpnActive()
                 val wifiOn = wifiHelper.isWifiConnected()
@@ -405,10 +405,12 @@ class SatLinkViewModel(application: Application) : AndroidViewModel(application)
                     refreshCurrentChannel()
                 } else {
                     _toastMessage.value = "لیست شبکه‌ای از رسیور دریافت نشد"
+                    refreshCurrentChannel()
                 }
             }.onFailure { err ->
                 _diagnosticNote.value = gmScreenClient.lastDiagnosticNote
                 _toastMessage.value = "خطا در دریافت لیست شبکه‌ها: ${err.localizedMessage ?: "نامشخص"}"
+                refreshCurrentChannel()
             }
             _isRefreshingChannels.value = false
         }

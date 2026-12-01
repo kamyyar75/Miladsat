@@ -107,6 +107,8 @@ fun SignalMeterScreen(
     telemetry: SignalTelemetry,
     history: List<SignalTelemetry>,
     signalErrorFa: String?,
+    diagnosticNote: String = "",
+    isRunningDiagnostics: Boolean = false,
     beeperEnabled: Boolean,
     rooftopMode: Boolean,
     selectedSatellite: SatelliteInfo,
@@ -123,6 +125,7 @@ fun SignalMeterScreen(
     onAddCustomTransponder: (satId: String, freq: Int, pol: String, sr: Int, note: String) -> Unit,
     onDeleteCustomTransponder: (TransponderItem) -> Unit,
     onSelectCity: (String) -> Unit,
+    onRunDiagnostics: () -> Unit = {},
     onOpenQuickConnect: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -290,17 +293,40 @@ fun SignalMeterScreen(
                 shape = RoundedCornerShape(12.dp),
                 border = BorderStroke(1.dp, SignalAmber.copy(alpha = 0.4f))
             ) {
-                Row(
-                    modifier = Modifier.padding(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Default.WarningAmber, contentDescription = null, tint = SignalAmber)
-                    Text(
-                        text = signalErrorFa,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = SignalAmber
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Default.WarningAmber, contentDescription = null, tint = SignalAmber)
+                        Text(
+                            text = signalErrorFa,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = SignalAmber,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = onRunDiagnostics,
+                            enabled = !isRunningDiagnostics
+                        ) {
+                            Text(
+                                text = if (isRunningDiagnostics) "در حال تست…" else "تست پاسخ",
+                                color = SignalCyan,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    if (diagnosticNote.isNotBlank()) {
+                        Text(
+                            text = diagnosticNote,
+                            fontFamily = JetBrainsMonoFamily,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
+                    }
                 }
             }
         }

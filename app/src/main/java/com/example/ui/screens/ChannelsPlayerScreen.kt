@@ -116,6 +116,7 @@ fun ChannelsPlayerScreen(
     bufferProfile: BufferProfile,
     lastStreamUrl: String,
     diagnosticNote: String = "",
+    isRunningDiagnostics: Boolean = false,
     currentReceiverChannel: CurrentChannelInfo? = null,
     exoPlayerProvider: () -> ExoPlayer,
     onSearchChange: (String) -> Unit,
@@ -131,6 +132,7 @@ fun ChannelsPlayerScreen(
     onBufferProfileChange: (BufferProfile) -> Unit,
     onWatchCurrentReceiverChannel: () -> Unit = {},
     onSwitchReceiverChannelDelta: (Int) -> Unit = {},
+    onRunDiagnostics: () -> Unit = {},
     onOpenQuickConnect: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -392,16 +394,28 @@ fun ChannelsPlayerScreen(
                             )
                         }
                         if (connectionStatus is ConnectionStatus.Connected) {
-                            Button(
-                                onClick = onRefreshChannels,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = SignalCyan,
-                                    contentColor = MidnightCanvas
-                                )
-                            ) {
-                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("دریافت مجدد شبکه‌ها", fontWeight = FontWeight.Bold)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = onRefreshChannels,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = SignalCyan,
+                                        contentColor = MidnightCanvas
+                                    )
+                                ) {
+                                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("دریافت مجدد شبکه‌ها", fontWeight = FontWeight.Bold)
+                                }
+                                Button(
+                                    onClick = onRunDiagnostics,
+                                    enabled = !isRunningDiagnostics,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MidnightCardElevated,
+                                        contentColor = SignalAmber
+                                    )
+                                ) {
+                                    Text(if (isRunningDiagnostics) "در حال تست…" else "تست پاسخ رسیور")
+                                }
                             }
                         } else {
                             Button(

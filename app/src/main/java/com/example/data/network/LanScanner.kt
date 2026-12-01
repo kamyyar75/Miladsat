@@ -96,6 +96,7 @@ class LanScanner(
             20000 to ReceiverProtocol.GMSCREEN_TCP,
             8000 to ReceiverProtocol.GMSCREEN_TCP,
             2871 to ReceiverProtocol.GMSCREEN_TCP,
+            19620 to ReceiverProtocol.GMSCREEN_TCP,
             80 to ReceiverProtocol.ENIGMA2_OPENWEBIF,
             8080 to ReceiverProtocol.ENIGMA2_OPENWEBIF,
             8085 to ReceiverProtocol.GMSCREEN_TCP,
@@ -152,7 +153,7 @@ class LanScanner(
             if (open) {
                 val rtt = (System.currentTimeMillis() - start).coerceAtLeast(1L)
                 val label = when (port) {
-                    20000, 8000, 2871, 8085 -> "رسیور G-MScreen ($ip)"
+                    20000, 8000, 2871, 19620, 8085 -> "رسیور G-MScreen ($ip)"
                     554 -> "سرور استریم RTSP ($ip)"
                     else -> "رسیور تحت شبکه ($ip)"
                 }
