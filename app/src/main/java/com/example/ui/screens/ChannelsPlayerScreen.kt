@@ -1,0 +1,738 @@
+package com.example.ui.screens
+
+import android.app.Activity
+import android.content.pm.ActivityInfo
+import android.view.ViewGroup
+import androidx.activity.compose.BackHandler
+import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.Hd
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
+import com.example.data.model.BufferProfile
+import com.example.data.model.ChannelItem
+import com.example.data.model.ConnectionStatus
+import com.example.hardware.StreamPlaybackStatus
+import com.example.hardware.StreamPlayerState
+import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.MidnightBorder
+import com.example.ui.theme.MidnightCanvas
+import com.example.ui.theme.MidnightCard
+import com.example.ui.theme.MidnightCardElevated
+import com.example.ui.theme.MidnightSurface
+import com.example.ui.theme.SignalAmber
+import com.example.ui.theme.SignalCrimson
+import com.example.ui.theme.SignalCyan
+import com.example.ui.theme.SignalEmerald
+import com.example.ui.theme.TextMuted
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+import com.example.ui.viewmodel.ChannelFilter
+import java.util.Locale
+
+@Composable
+fun ChannelsPlayerScreen(
+    connectionStatus: ConnectionStatus,
+    channels: List<ChannelItem>,
+    searchQuery: String,
+    selectedFilter: ChannelFilter,
+    isRefreshing: Boolean,
+    playerState: StreamPlayerState,
+    bufferProfile: BufferProfile,
+    lastStreamUrl: String,
+    exoPlayerProvider: () -> ExoPlayer,
+    onSearchChange: (String) -> Unit,
+    onFilterChange: (ChannelFilter) -> Unit,
+    onRefreshChannels: () -> Unit,
+    onPlayChannel: (ChannelItem) -> Unit,
+    onZapOnly: (ChannelItem) -> Unit,
+    onToggleFavorite: (ChannelItem) -> Unit,
+    onPlayDirectUrl: (String) -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onToggleMute: () -> Unit,
+    onStopStream: () -> Unit,
+    onBufferProfileChange: (BufferProfile) -> Unit,
+    onOpenQuickConnect: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var isFullscreen by remember { mutableStateOf(false) }
+    var showDirectUrlBar by remember { mutableStateOf(false) }
+    var directUrlInput by remember(lastStreamUrl) { mutableStateOf(lastStreamUrl) }
+    var resizeModeIndex by remember { mutableIntStateOf(0) } // 0=Fit, 1=Zoom/Fill, 2=Stretch
+
+    if (isFullscreen) {
+        val context = LocalContext.current
+        DisposableEffect(Unit) {
+            val activity = context as? Activity
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            onDispose {
+                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+        }
+        Dialog(
+            onDismissRequest = { isFullscreen = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+        ) {
+            BackHandler { isFullscreen = false }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+            ) {
+                VideoViewport(
+                    playerState = playerState,
+                    bufferProfile = bufferProfile,
+                    exoPlayerProvider = exoPlayerProvider,
+                    resizeModeIndex = resizeModeIndex,
+                    isFullscreen = true,
+                    onToggleFullscreen = { isFullscreen = false },
+                    onTogglePlayPause = onTogglePlayPause,
+                    onToggleMute = onToggleMute,
+                    onStopStream = onStopStream,
+                    onCycleResizeMode = { resizeModeIndex = (resizeModeIndex + 1) % 3 },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+    }
+
+    Column(modifier = modifier.fillMaxSize()) {
+        // Live Media3 Viewport
+        VideoViewport(
+            playerState = playerState,
+            bufferProfile = bufferProfile,
+            exoPlayerProvider = exoPlayerProvider,
+            resizeModeIndex = resizeModeIndex,
+            isFullscreen = false,
+            onToggleFullscreen = { isFullscreen = true },
+            onTogglePlayPause = onTogglePlayPause,
+            onToggleMute = onToggleMute,
+            onStopStream = onStopStream,
+            onCycleResizeMode = { resizeModeIndex = (resizeModeIndex + 1) % 3 },
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+        )
+
+        // Anti-Freeze Buffer Profile Strip + Direct Stream URL Toggle
+        Surface(
+            color = MidnightSurface,
+            border = BorderStroke(1.dp, MidnightBorder)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    items(BufferProfile.entries) { profile ->
+                        FilterChip(
+                            selected = bufferProfile == profile,
+                            onClick = { onBufferProfileChange(profile) },
+                            label = {
+                                Text(
+                                    text = profile.titleFa,
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = SignalEmerald.copy(alpha = 0.2f),
+                                selectedLabelColor = SignalEmerald
+                            )
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = showDirectUrlBar,
+                            onClick = { showDirectUrlBar = !showDirectUrlBar },
+                            leadingIcon = {
+                                Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(16.dp))
+                            },
+                            label = { Text("پخش لینک مستقیم") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = SignalCyan.copy(alpha = 0.2f),
+                                selectedLabelColor = SignalCyan
+                            )
+                        )
+                    }
+                }
+
+                AnimatedVisibility(visible = showDirectUrlBar) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = directUrlInput,
+                            onValueChange = { directUrlInput = it },
+                            placeholder = { Text("rtsp://192.168.1.50:554/stream یا http://...") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("direct_stream_url_input")
+                        )
+                        Button(
+                            onClick = { onPlayDirectUrl(directUrlInput) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = SignalCyan,
+                                contentColor = MidnightCanvas
+                            ),
+                            modifier = Modifier
+                                .height(54.dp)
+                                .testTag("play_direct_url_button")
+                        ) {
+                            Text("پخش", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Channel Search & Filter Header
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = onSearchChange,
+                    placeholder = { Text("جستجوی نام یا شماره شبکه…") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = TextSecondary) },
+                    trailingIcon = {
+                        if (searchQuery.isNotBlank()) {
+                            IconButton(onClick = { onSearchChange("") }) {
+                                Icon(Icons.Default.Close, contentDescription = "پاک کردن")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("channel_search_input")
+                )
+
+                Surface(
+                    modifier = Modifier
+                        .size(54.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(enabled = !isRefreshing) { onRefreshChannels() }
+                        .testTag("refresh_channels_button"),
+                    color = MidnightCard,
+                    border = BorderStroke(1.dp, MidnightBorder)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (isRefreshing) {
+                            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp, color = SignalCyan)
+                        } else {
+                            Icon(Icons.Default.Refresh, contentDescription = "به‌روزرسانی لیست شبکه‌ها", tint = SignalCyan)
+                        }
+                    }
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ChannelFilterChip("همه", selectedFilter == ChannelFilter.ALL) {
+                    onFilterChange(ChannelFilter.ALL)
+                }
+                ChannelFilterChip("علاقه‌مندی‌ها", selectedFilter == ChannelFilter.FAVORITES) {
+                    onFilterChange(ChannelFilter.FAVORITES)
+                }
+                ChannelFilterChip("HD / 4K", selectedFilter == ChannelFilter.HD) {
+                    onFilterChange(ChannelFilter.HD)
+                }
+            }
+        }
+
+        // Channel List
+        if (channels.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.LiveTv,
+                        contentDescription = null,
+                        tint = SignalCyan.copy(alpha = 0.6f),
+                        modifier = Modifier.size(48.dp)
+                    )
+                    Text(
+                        text = if (connectionStatus is ConnectionStatus.Connected) {
+                            "شبکه‌ای مطابق جستجو یافت نشد یا لیست شبکه‌ها خالی است."
+                        } else {
+                            "برای دریافت خودکار شبکه‌های رسیور متصل شوید، یا از بالا «پخش لینک مستقیم» را بزنید."
+                        },
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = TextSecondary
+                    )
+                    if (connectionStatus !is ConnectionStatus.Connected) {
+                        Button(
+                            onClick = onOpenQuickConnect,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = SignalCyan,
+                                contentColor = MidnightCanvas
+                            )
+                        ) {
+                            Text("اتصال به رسیور", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(channels, key = { it.id }) { ch ->
+                    val isCurrentlyPlaying = playerState.currentUrl.isNotBlank() &&
+                        (playerState.currentUrl == ch.streamUrl || playerState.currentTitle.endsWith(ch.name))
+                    ChannelRowCard(
+                        channel = ch,
+                        isPlaying = isCurrentlyPlaying,
+                        onPlayOnPhone = { onPlayChannel(ch) },
+                        onZapTv = { onZapOnly(ch) },
+                        onToggleFavorite = { onToggleFavorite(ch) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+private fun VideoViewport(
+    playerState: StreamPlayerState,
+    bufferProfile: BufferProfile,
+    exoPlayerProvider: () -> ExoPlayer,
+    resizeModeIndex: Int,
+    isFullscreen: Boolean,
+    onToggleFullscreen: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onToggleMute: () -> Unit,
+    onStopStream: () -> Unit,
+    onCycleResizeMode: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val resizeMode = when (resizeModeIndex) {
+        1 -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+        2 -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+        else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+    }
+
+    Box(
+        modifier = modifier.background(Color.Black),
+        contentAlignment = Alignment.Center
+    ) {
+        if (playerState.currentUrl.isNotBlank()) {
+            val exoPlayer = remember(playerState.currentUrl, bufferProfile) { exoPlayerProvider() }
+            AndroidView(
+                factory = { ctx ->
+                    PlayerView(ctx).apply {
+                        useController = false
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                        player = exoPlayer
+                        this.resizeMode = resizeMode
+                    }
+                },
+                update = { view ->
+                    if (view.player !== exoPlayer) {
+                        view.player = exoPlayer
+                    }
+                    view.resizeMode = resizeMode
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(16.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.LiveTv,
+                    contentDescription = null,
+                    tint = SignalCyan.copy(alpha = 0.7f),
+                    modifier = Modifier.size(38.dp)
+                )
+                Text(
+                    text = "شبکه‌ای در حال پخش نیست",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = TextPrimary
+                )
+                Text(
+                    text = "یک شبکه را انتخاب کنید تا با موتور ضد قطع و وصلی پخش شود",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary
+                )
+            }
+        }
+
+        // Top Telemetry Overlay Bar
+        if (playerState.currentUrl.isNotBlank()) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .fillMaxWidth()
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    val liveDotColor = when (playerState.status) {
+                        StreamPlaybackStatus.PLAYING -> SignalEmerald
+                        StreamPlaybackStatus.BUFFERING, StreamPlaybackStatus.RECONNECTING -> SignalAmber
+                        StreamPlaybackStatus.ERROR -> SignalCrimson
+                        StreamPlaybackStatus.IDLE -> TextMuted
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(liveDotColor)
+                    )
+                    Text(
+                        text = playerState.currentTitle,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (playerState.videoHeight > 0) {
+                        Surface(
+                            color = SignalCyan.copy(alpha = 0.22f),
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = "${playerState.videoHeight}p",
+                                fontFamily = JetBrainsMonoFamily,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SignalCyan,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    Surface(
+                        color = SignalEmerald.copy(alpha = 0.2f),
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Text(
+                            text = String.format(Locale.US, "BUF %.1fs", playerState.bufferedSeconds),
+                            fontFamily = JetBrainsMonoFamily,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SignalEmerald,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Buffering / Reconnecting Center Badge
+        if (playerState.status == StreamPlaybackStatus.BUFFERING ||
+            playerState.status == StreamPlaybackStatus.RECONNECTING
+        ) {
+            Surface(
+                color = Color.Black.copy(alpha = 0.72f),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, SignalCyan.copy(alpha = 0.45f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.5.dp, color = SignalCyan)
+                    Text(
+                        text = if (playerState.status == StreamPlaybackStatus.RECONNECTING) {
+                            "تلاش برای اتصال مجدد (#${playerState.reconnectAttempt})…"
+                        } else {
+                            "در حال بافر پایدار…"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color.White
+                    )
+                }
+            }
+        } else if (playerState.status == StreamPlaybackStatus.ERROR && playerState.errorMessageFa != null) {
+            Surface(
+                color = SignalCrimson.copy(alpha = 0.85f),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.padding(16.dp)
+            ) {
+                Text(
+                    text = playerState.errorMessageFa,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
+        }
+
+        // Bottom Controls Bar
+        if (playerState.currentUrl.isNotBlank()) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onTogglePlayPause) {
+                        Icon(
+                            imageVector = if (playerState.status == StreamPlaybackStatus.PLAYING)
+                                Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = "پخش/مکث",
+                            tint = Color.White
+                        )
+                    }
+                    IconButton(onClick = onStopStream) {
+                        Icon(Icons.Default.Stop, contentDescription = "توقف پخش", tint = Color.White)
+                    }
+                    IconButton(onClick = onToggleMute) {
+                        Icon(
+                            imageVector = if (playerState.isMuted)
+                                Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                            contentDescription = "صدا",
+                            tint = Color.White
+                        )
+                    }
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onCycleResizeMode) {
+                        Icon(Icons.Default.AspectRatio, contentDescription = "نسبت تصویر", tint = Color.White)
+                    }
+                    IconButton(onClick = onToggleFullscreen) {
+                        Icon(
+                            imageVector = if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                            contentDescription = if (isFullscreen) "خروج از تمام‌صفحه" else "تمام‌صفحه",
+                            tint = SignalCyan
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChannelFilterChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(label, style = MaterialTheme.typography.labelLarge) },
+        colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = SignalCyan.copy(alpha = 0.2f),
+            selectedLabelColor = SignalCyan
+        )
+    )
+}
+
+@Composable
+private fun ChannelRowCard(
+    channel: ChannelItem,
+    isPlaying: Boolean,
+    onPlayOnPhone: () -> Unit,
+    onZapTv: () -> Unit,
+    onToggleFavorite: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable { onPlayOnPhone() }
+            .testTag("channel_card_${channel.number}"),
+        color = if (isPlaying) MidnightCardElevated else MidnightCard,
+        border = BorderStroke(1.dp, if (isPlaying) SignalCyan else MidnightBorder)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Surface(
+                color = if (isPlaying) SignalCyan.copy(alpha = 0.2f) else MidnightSurface,
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Text(
+                    text = String.format(Locale.US, "%03d", channel.number),
+                    fontFamily = JetBrainsMonoFamily,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isPlaying) SignalCyan else TextSecondary,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                )
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = channel.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (channel.isHd) {
+                        Icon(
+                            imageVector = Icons.Default.Hd,
+                            contentDescription = "HD",
+                            tint = SignalCyan,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    if (channel.isScrambled) {
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = "کدگذاری شده",
+                            tint = SignalAmber,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+                val subText = listOf(channel.satellite, channel.transponder)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" • ")
+                if (subText.isNotBlank()) {
+                    Text(
+                        text = subText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            IconButton(onClick = onZapTv) {
+                Icon(
+                    imageVector = Icons.Default.Cast,
+                    contentDescription = "تغییر شبکه در تلویزیون",
+                    tint = TextSecondary
+                )
+            }
+
+            IconButton(onClick = onToggleFavorite) {
+                Icon(
+                    imageVector = if (channel.isFavorite) Icons.Default.Star else Icons.Default.StarBorder,
+                    contentDescription = "علاقه‌مندی",
+                    tint = if (channel.isFavorite) SignalAmber else TextSecondary
+                )
+            }
+        }
+    }
+}

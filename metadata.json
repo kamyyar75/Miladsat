@@ -1,0 +1,6 @@
+{
+  "name": "SatLink",
+  "description": "کنترل از راه دور رسیور، پخش زنده شبکه‌ها بدون قطع و وصلی و سیگنال‌متر دقیق تنظیم دیش",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
