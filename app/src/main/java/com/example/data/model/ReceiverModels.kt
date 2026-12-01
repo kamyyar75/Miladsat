@@ -6,8 +6,14 @@ enum class ReceiverProtocol(
     val defaultStreamPort: Int,
     val descriptionFa: String
 ) {
+    AUTO_DETECT(
+        displayNameFa = "تشخیص خودکار (همه رسیورها)",
+        defaultPort = 20000,
+        defaultStreamPort = 554,
+        descriptionFa = "تست خودکار مدیااستار، استارمکس، استارست، انیگما۲، سانپلاس و RTSP"
+    ),
     GMSCREEN_TCP(
-        displayNameFa = "G-MScreen (استارمکس / مدیااستار / سانپلاس)",
+        displayNameFa = "G-MScreen (مدیااستار / استارمکس / سانپلاس)",
         defaultPort = 20000,
         defaultStreamPort = 554,
         descriptionFa = "پروتکل سوکت TCP پورت ۲۰۰۰۰ برای رسیورهای ALi / Sunplus / GX"

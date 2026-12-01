@@ -64,8 +64,9 @@ class SatLinkViewModel(application: Application) : AndroidViewModel(application)
     private val prefsRepo = UserPreferencesRepository(application)
 
     private val wifiHelper = WifiNetworkHelper(application)
+    private val gmScreenClient = GmScreenProtocolClient(wifiHelper)
     private val protocolClient = ReceiverClientRouter(
-        gmScreenClient = GmScreenProtocolClient(wifiHelper),
+        gmScreenClient = gmScreenClient,
         enigma2Client = Enigma2ProtocolClient(wifiHelper),
         directStreamClient = DirectStreamClient()
     )
@@ -116,6 +117,12 @@ class SatLinkViewModel(application: Application) : AndroidViewModel(application)
 
     private val _lastRemoteKeySent = MutableStateFlow<String?>(null)
     val lastRemoteKeySent: StateFlow<String?> = _lastRemoteKeySent.asStateFlow()
+
+    private val _diagnosticNote = MutableStateFlow("")
+    val diagnosticNote: StateFlow<String> = _diagnosticNote.asStateFlow()
+
+    private val _isRunningDiagnostics = MutableStateFlow(false)
+    val isRunningDiagnostics: StateFlow<Boolean> = _isRunningDiagnostics.asStateFlow()
 
     val playerState: StateFlow<StreamPlayerState> = playerManager.state
 
@@ -262,7 +269,7 @@ class SatLinkViewModel(application: Application) : AndroidViewModel(application)
             ip = device.ipAddress,
             controlPort = device.openPort,
             streamPort = device.guessedProtocol.defaultStreamPort,
-            protocol = device.guessedProtocol
+            protocol = ReceiverProtocol.AUTO_DETECT
         )
     }
 
@@ -319,9 +326,27 @@ class SatLinkViewModel(application: Application) : AndroidViewModel(application)
 
     fun disconnectReceiver() {
         stopSignalPolling()
+        viewModelScope.launch { protocolClient.disconnect() }
         _connectionStatus.value = ConnectionStatus.Disconnected
         _signalTelemetry.value = SignalTelemetry()
         _signalHistory.value = emptyList()
+        _diagnosticNote.value = ""
+    }
+
+    fun runProtocolDiagnostics() {
+        val targetProfile = (_connectionStatus.value as? ConnectionStatus.Connected)?.receiver
+            ?: savedReceivers.value.firstOrNull()
+            ?: run {
+                _toastMessage.value = "ابتدا یک رسیور اضافه یا انتخاب کنید"
+                return
+            }
+        viewModelScope.launch {
+            _isRunningDiagnostics.value = true
+            _diagnosticNote.value = "در حال تست پورت‌ها و فریم‌های رسیور ${targetProfile.ipAddress}…"
+            val report = gmScreenClient.runDiagnostics(targetProfile)
+            _diagnosticNote.value = report
+            _isRunningDiagnostics.value = false
+        }
     }
 
     fun deleteReceiver(profile: ReceiverProfile) {
@@ -339,6 +364,7 @@ class SatLinkViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             _isRefreshingChannels.value = true
             protocolClient.fetchChannels(connected.receiver).onSuccess { list ->
+                _diagnosticNote.value = gmScreenClient.lastDiagnosticNote
                 if (list.isNotEmpty()) {
                     val existingFavs = activeChannels.value.filter { it.isFavorite }.map { it.id }.toSet()
                     val entities = list.map { ch ->
@@ -353,6 +379,7 @@ class SatLinkViewModel(application: Application) : AndroidViewModel(application)
                     _toastMessage.value = "لیست شبکه‌ای از رسیور دریافت نشد"
                 }
             }.onFailure { err ->
+                _diagnosticNote.value = gmScreenClient.lastDiagnosticNote
                 _toastMessage.value = "خطا در دریافت لیست شبکه‌ها: ${err.localizedMessage ?: "نامشخص"}"
             }
             _isRefreshingChannels.value = false

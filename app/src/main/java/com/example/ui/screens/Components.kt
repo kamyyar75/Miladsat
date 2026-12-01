@@ -228,7 +228,7 @@ fun ReceiverTopBar(
 fun AddEditReceiverDialog(
     initialIp: String = "",
     initialPort: Int = 20000,
-    initialProtocol: ReceiverProtocol = ReceiverProtocol.GMSCREEN_TCP,
+    initialProtocol: ReceiverProtocol = ReceiverProtocol.AUTO_DETECT,
     onDismiss: () -> Unit,
     onSaveAndConnect: (
         name: String,
@@ -289,6 +289,7 @@ fun AddEditReceiverDialog(
                             label = {
                                 Text(
                                     text = when (proto) {
+                                        ReceiverProtocol.AUTO_DETECT -> "همه رسیورها (خودکار)"
                                         ReceiverProtocol.GMSCREEN_TCP -> "G-MScreen"
                                         ReceiverProtocol.ENIGMA2_OPENWEBIF -> "Enigma2"
                                         ReceiverProtocol.DIRECT_STREAM -> "پخش مستقیم"

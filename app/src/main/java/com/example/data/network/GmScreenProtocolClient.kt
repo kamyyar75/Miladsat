@@ -7,24 +7,39 @@ import com.example.data.model.RemoteKey
 import com.example.data.model.SignalTelemetry
 import com.example.data.model.TransponderItem
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import org.xmlpull.v1.XmlPullParser
 import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.StringReader
+import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.GZIPInputStream
 import java.util.zip.InflaterInputStream
 
+enum class GmWireFraming(val label: String) {
+    START_LEN("Start+Len"),
+    START_LEN_END("Start+Len+End"),
+    GCDH_16_LE("GCDH-16-LE"),
+    GCDH_16_BE("GCDH-16-BE"),
+    RAW_LINE("Raw-XML")
+}
+
 /**
- * Real TCP socket implementation for G-MScreen / ALi / Sunplus / StarMax / MediaStar receivers
- * (Default port: 20000). Supports "Start%04d" and "GCDH" binary framing, plus GZIP/ZLIB XML payloads.
+ * Persistent-session TCP socket client for G-MScreen / MediaStar (V600, etc.) / StarMax / StarSat / ALi / Sunplus STBs.
+ * Auto-negotiates wire framing (Start+Len, Start+Len+End, GCDH 16-byte LE/BE, Raw XML),
+ * handles GZIP/ZLIB compression at any sub-header offset, and fetches channels in batches of 30.
  */
 class GmScreenProtocolClient(
     private val wifiHelper: WifiNetworkHelper? = null
@@ -32,176 +47,430 @@ class GmScreenProtocolClient(
 
     companion object {
         private const val CONNECT_TIMEOUT_MS = 2800
-        private const val READ_TIMEOUT_MS = 3200
+        private const val READ_TIMEOUT_MS = 2400
+        private const val CHANNEL_BATCH_SIZE = 30
+        private const val MAX_CHANNELS = 600
     }
+
+    private data class PersistentSession(
+        val ip: String,
+        val port: Int,
+        val socket: Socket,
+        val input: BufferedInputStream
+    ) {
+        val isAlive: Boolean
+            get() = !socket.isClosed && socket.isConnected && !socket.isInputShutdown && !socket.isOutputShutdown
+
+        fun closeQuietly() {
+            runCatching { socket.close() }
+        }
+    }
+
+    private val sessionMutex = Mutex()
+    private var activeSession: PersistentSession? = null
+    private val detectedFramingByEndpoint = ConcurrentHashMap<String, GmWireFraming>()
+
+    @Volatile
+    var lastDiagnosticNote: String = ""
+        private set
+
+    override suspend fun disconnect() {
+        sessionMutex.withLock {
+            activeSession?.closeQuietly()
+            activeSession = null
+        }
+    }
+
+    private fun framingFor(profile: ReceiverProfile): GmWireFraming =
+        detectedFramingByEndpoint["${profile.ipAddress}:${profile.controlPort}"] ?: GmWireFraming.START_LEN
 
     override suspend fun connectAndProbe(profile: ReceiverProfile): Result<String> =
         withContext(Dispatchers.IO) {
-            runCatching {
-                // Step 1: Verify raw TCP socket connectivity first
-                val probeSocket = openSocket(profile.ipAddress, profile.controlPort)
-                probeSocket.close()
+            sessionMutex.withLock {
+                runCatching {
+                    activeSession?.closeQuietly()
+                    activeSession = null
 
-                // Step 2: Try standard G-MScreen handshake/info request codes (15, 998, 100)
-                val probeRequests = listOf(15, 998, 100)
-                for (reqId in probeRequests) {
-                    val reply = runCatching {
-                        val xml = buildCommandXml(request = reqId)
-                        sendTcpCommand(profile.ipAddress, profile.controlPort, xml)
-                    }.getOrNull().orEmpty()
+                    val session = openOrReuseSessionLocked(profile.ipAddress, profile.controlPort)
 
-                    if (reply.isNotBlank()) {
-                        val model = extractTagValue(reply, "ProductName")
-                            ?: extractTagValue(reply, "StbModel")
-                            ?: extractTagValue(reply, "Model")
-                            ?: extractTagValue(reply, "DeviceName")
-                            ?: "G-MScreen STB"
-                        val sw = extractTagValue(reply, "SoftwareVersion") ?: ""
-                        return@runCatching if (sw.isNotBlank()) "$model (v$sw)" else model
+                    // 1. Check if STB sends an immediate greeting packet on connect
+                    val passiveGreeting = readPassiveBannerLocked(session)
+                    if (passiveGreeting.isNotBlank()) {
+                        lastDiagnosticNote = "Greeting: ${passiveGreeting.take(120)}"
                     }
-                }
 
-                // TCP port IS open and accepted connection, even if STB didn't reply to info probe
-                "رسیور متصل (TCP:${profile.controlPort})"
+                    // 2. Negotiate wire framing using standard G-MScreen handshake requests
+                    val probeXmls = listOf(
+                        buildCommandXml(request = 998),
+                        buildCommandXml(request = 15),
+                        buildCommandXml(request = 0, body = "<FromIndex>0</FromIndex><ToIndex>4</ToIndex>")
+                    )
+
+                    for (framing in GmWireFraming.entries) {
+                        for (xml in probeXmls) {
+                            val reply = runCatching {
+                                sendOnSessionLocked(session, xml, framing, expectReply = true)
+                            }.getOrNull().orEmpty()
+
+                            if (reply.isNotBlank()) {
+                                detectedFramingByEndpoint["${profile.ipAddress}:${profile.controlPort}"] = framing
+                                lastDiagnosticNote = "فریم ${framing.label}: ${reply.take(140)}"
+                                val model = extractTagValue(reply, "ProductName")
+                                    ?: extractTagValue(reply, "StbModel")
+                                    ?: extractTagValue(reply, "Model")
+                                    ?: extractTagValue(reply, "DeviceName")
+                                    ?: extractJsonField(reply, "ProductName", "Model", "DeviceName")
+                                    ?: "G-MScreen (${framing.label})"
+                                val sw = extractTagValue(reply, "SoftwareVersion") ?: ""
+                                return@runCatching if (sw.isNotBlank()) "$model (v$sw)" else model
+                            }
+                        }
+                        // Re-open clean socket between framing tests if STB dropped or stayed silent
+                        activeSession?.closeQuietly()
+                        activeSession = null
+                        if (!openOrReuseSessionLocked(profile.ipAddress, profile.controlPort).isAlive) break
+                    }
+
+                    val fresh = openOrReuseSessionLocked(profile.ipAddress, profile.controlPort)
+                    lastDiagnosticNote = "پورت ${profile.controlPort} باز است ولی رسیور به دستورات XML پاسخ نداد. (فریم تست‌شده: همه)"
+                    if (fresh.isAlive) "رسیور متصل (TCP:${profile.controlPort})" else error("اتصال قطع شد")
+                }
             }
         }
 
+    /**
+     * Runs a fast diagnostic probe across common STB ports & wire framings and returns a readable report.
+     */
+    suspend fun runDiagnostics(profile: ReceiverProfile): String = withContext(Dispatchers.IO) {
+        sessionMutex.withLock {
+            val sb = StringBuilder()
+            val portsToCheck = listOf(20000, 8000, 80, 8080, 554, 49152, 1989)
+            val openPorts = mutableListOf<Int>()
+            for (p in portsToCheck) {
+                val ok = runCatching {
+                    (wifiHelper?.createLanSocket(profile.ipAddress, p, 450, 450)
+                        ?: Socket().apply { connect(InetSocketAddress(profile.ipAddress, p), 450) }).use { true }
+                }.getOrDefault(false)
+                if (ok) openPorts.add(p)
+            }
+            sb.append("پورت‌های باز: ${if (openPorts.isEmpty()) "هیچ‌کدام" else openPorts.joinToString(", ")}\n")
+
+            if (profile.controlPort in openPorts || openPorts.contains(20000)) {
+                val targetPort = if (profile.controlPort in openPorts) profile.controlPort else 20000
+                for (framing in GmWireFraming.entries) {
+                    runCatching {
+                        val sock = wifiHelper?.createLanSocket(profile.ipAddress, targetPort, 1200, 1200)
+                            ?: Socket().apply {
+                                connect(InetSocketAddress(profile.ipAddress, targetPort), 1200)
+                                soTimeout = 1200
+                            }
+                        sock.use { s ->
+                            val input = BufferedInputStream(s.getInputStream())
+                            val passive = readPassiveRawLocked(s, input)
+                            if (passive.isNotEmpty()) {
+                                sb.append("Passive(${passive.size}B): ${toHexPreview(passive)}\n")
+                            }
+                            val payload = buildCommandXml(998)
+                            val packet = encodeFrame(payload, framing)
+                            s.getOutputStream().write(packet)
+                            s.getOutputStream().flush()
+                            val rawResp = readRawBytesShort(input)
+                            if (rawResp.isNotEmpty()) {
+                                val decoded = decodePayloadBytes(rawResp)
+                                sb.append("${framing.label} -> ${rawResp.size}B | ${decoded.take(90)}\n")
+                            } else {
+                                sb.append("${framing.label} -> بدون پاسخ\n")
+                            }
+                        }
+                    }.onFailure { e ->
+                        sb.append("${framing.label} -> خطا: ${e.javaClass.simpleName}\n")
+                    }
+                }
+            }
+            val report = sb.toString().trim()
+            lastDiagnosticNote = report
+            report
+        }
+    }
+
     override suspend fun fetchChannels(profile: ReceiverProfile): Result<List<ChannelItem>> =
         withContext(Dispatchers.IO) {
-            runCatching {
-                val attempts = listOf(
-                    buildCommandXml(request = 0, body = "<FromIndex>0</FromIndex><ToIndex>250</ToIndex>"),
-                    buildCommandXml(request = 0),
-                    buildCommandXml(request = 1, body = "<FromIndex>0</FromIndex><ToIndex>250</ToIndex>")
-                )
-                for (xml in attempts) {
-                    val response = runCatching {
-                        sendTcpCommand(profile.ipAddress, profile.controlPort, xml)
-                    }.getOrNull().orEmpty()
-                    val parsed = parseChannelList(response, profile)
-                    if (parsed.isNotEmpty()) return@runCatching parsed
+            sessionMutex.withLock {
+                runCatching {
+                    val framing = framingFor(profile)
+                    val session = openOrReuseSessionLocked(profile.ipAddress, profile.controlPort)
+                    val allChannels = mutableListOf<ChannelItem>()
+
+                    // Ensure login handshake is sent on the session before channel fetch
+                    runCatching { sendOnSessionLocked(session, buildCommandXml(998), framing, expectReply = true) }
+
+                    // Strategy 1: Standard G-MScreen batched fetch (0..29, 30..59, ...)
+                    var from = 0
+                    while (from < MAX_CHANNELS) {
+                        val to = from + CHANNEL_BATCH_SIZE - 1
+                        val xml = buildCommandXml(
+                            request = 0,
+                            body = "<FromIndex>$from</FromIndex><ToIndex>$to</ToIndex>"
+                        )
+                        val reply = sendWithReconnectLocked(profile, activeSession ?: session, xml, framing)
+                        val batch = parseAnyChannelPayload(reply, profile)
+                        if (batch.isEmpty()) break
+                        allChannels.addAll(batch)
+                        if (batch.size < CHANNEL_BATCH_SIZE / 2) break
+                        from += CHANNEL_BATCH_SIZE
+                    }
+
+                    // Strategy 2: Try alternative request structures & framings if Strategy 1 returned empty
+                    if (allChannels.isEmpty()) {
+                        val fallbackRequests = listOf(
+                            buildCommandXml(request = 0, body = "<TvState>0</TvState><FromIndex>0</FromIndex><ToIndex>29</ToIndex>"),
+                            buildCommandXml(request = 0, body = "<StartIndex>0</StartIndex><EndIndex>29</EndIndex>"),
+                            buildCommandXml(request = 0),
+                            buildCommandXml(request = 1008, body = "<FromIndex>0</FromIndex><ToIndex>29</ToIndex>"),
+                            buildCommandXml(request = 1, body = "<FromIndex>0</FromIndex><ToIndex>29</ToIndex>")
+                        )
+                        val framingsToTry = (listOf(framing) + GmWireFraming.entries).distinct()
+                        outer@ for (tryFraming in framingsToTry.take(3)) {
+                            for (reqXml in fallbackRequests) {
+                                val reply = runCatching {
+                                    sendWithReconnectLocked(profile, activeSession ?: session, reqXml, tryFraming)
+                                }.getOrNull().orEmpty()
+                                if (reply.isNotBlank()) {
+                                    lastDiagnosticNote = "پاسخ (${tryFraming.label}): ${reply.take(140)}"
+                                }
+                                val parsed = parseAnyChannelPayload(reply, profile)
+                                if (parsed.isNotEmpty()) {
+                                    detectedFramingByEndpoint["${profile.ipAddress}:${profile.controlPort}"] = tryFraming
+                                    allChannels.addAll(parsed)
+                                    break@outer
+                                }
+                            }
+                        }
+                    }
+
+                    allChannels.distinctBy { "${it.number}_${it.id}_${it.name}" }
                 }
-                emptyList()
             }
         }
 
     override suspend fun fetchSignal(profile: ReceiverProfile): Result<SignalTelemetry> =
         withContext(Dispatchers.IO) {
-            runCatching {
-                val requestIds = listOf(1016, 1012, 1004)
-                var lastError: Throwable? = null
-                for (reqId in requestIds) {
-                    val result = runCatching {
-                        val xml = buildCommandXml(request = reqId)
-                        val response = sendTcpCommand(profile.ipAddress, profile.controlPort, xml)
-                        parseSignalXml(response)
+            sessionMutex.withLock {
+                runCatching {
+                    val framing = framingFor(profile)
+                    val session = openOrReuseSessionLocked(profile.ipAddress, profile.controlPort)
+                    val requestIds = listOf(1016, 1012, 1004, 1020, 15)
+                    var lastError: Throwable? = null
+                    for (reqId in requestIds) {
+                        val result = runCatching {
+                            val xml = buildCommandXml(request = reqId)
+                            val response = sendWithReconnectLocked(profile, activeSession ?: session, xml, framing)
+                            parseSignalPayload(response)
+                        }
+                        result.getOrNull()?.let { return@runCatching it }
+                        lastError = result.exceptionOrNull()
                     }
-                    result.getOrNull()?.let { return@runCatching it }
-                    lastError = result.exceptionOrNull()
+                    throw (lastError ?: IllegalStateException("پاسخی از تیونر رسیور دریافت نشد"))
                 }
-                throw (lastError ?: IllegalStateException("پاسخی از تیونر رسیور دریافت نشد"))
             }
         }
 
-    private fun parseSignalXml(response: String): SignalTelemetry? {
-        if (response.isBlank()) return null
-        val strength = (extractTagValue(response, "SignalStrength")
-            ?: extractTagValue(response, "Strength")
-            ?: extractTagValue(response, "Level")
-            ?: extractTagValue(response, "SignalIntensity"))?.toIntOrNull()?.coerceIn(0, 100)
-        val quality = (extractTagValue(response, "SignalQuality")
-            ?: extractTagValue(response, "Quality")
-            ?: extractTagValue(response, "SNR"))?.toIntOrNull()?.coerceIn(0, 100)
-
-        if (strength == null && quality == null) return null
-
-        val s = strength ?: 0
-        val q = quality ?: 0
-        val lockedStr = extractTagValue(response, "Lock")
-            ?: extractTagValue(response, "IsLocked")
-            ?: extractTagValue(response, "SignalLock")
-        val isLocked = lockedStr == "1" || lockedStr.equals("true", ignoreCase = true) || q >= 25
-        val sat = extractTagValue(response, "SatelliteName") ?: ""
-        val tp = extractTagValue(response, "Transponder") ?: ""
-        val ch = extractTagValue(response, "ProgramName")
-            ?: extractTagValue(response, "ServiceName")
-            ?: ""
-
-        return SignalTelemetry(
-            strengthPercent = s,
-            qualityPercent = q,
-            snrDb = (q * 0.18f),
-            agcDbm = -95 + (s * 0.55f).toInt(),
-            ber = if (isLocked) 0 else 999,
-            isLocked = isLocked,
-            activeSatellite = sat,
-            activeTransponder = tp,
-            activeChannelName = ch,
-            timestampMs = System.currentTimeMillis()
-        )
-    }
-
     override suspend fun sendRemoteKey(profile: ReceiverProfile, key: RemoteKey): Result<Unit> =
         withContext(Dispatchers.IO) {
-            runCatching {
-                val code = mapRemoteKeyCode(key)
-                val xml = buildCommandXml(request = 1040, body = "<KeyCode>$code</KeyCode>")
-                sendTcpCommand(profile.ipAddress, profile.controlPort, xml, expectReply = false)
-                Unit
+            sessionMutex.withLock {
+                runCatching {
+                    val framing = framingFor(profile)
+                    val session = openOrReuseSessionLocked(profile.ipAddress, profile.controlPort)
+                    val code = mapRemoteKeyCode(key)
+                    val xml = buildCommandXml(request = 1040, body = "<KeyCode>$code</KeyCode>")
+                    sendWithReconnectLocked(profile, session, xml, framing, expectReply = false)
+                    Unit
+                }
             }
         }
 
     override suspend fun zapChannel(profile: ReceiverProfile, channel: ChannelItem): Result<String> =
         withContext(Dispatchers.IO) {
-            runCatching {
-                val zapXml = buildCommandXml(
-                    request = 1000,
-                    body = "<ProgramId>${channel.id}</ProgramId><ProgramIndex>${channel.number}</ProgramIndex>"
-                )
-                runCatching { sendTcpCommand(profile.ipAddress, profile.controlPort, zapXml, expectReply = false) }
-                resolveStreamUrl(profile, channel).getOrThrow()
+            sessionMutex.withLock {
+                runCatching {
+                    val framing = framingFor(profile)
+                    val session = openOrReuseSessionLocked(profile.ipAddress, profile.controlPort)
+                    val zapXml = buildCommandXml(
+                        request = 1000,
+                        body = "<ProgramId>${channel.id}</ProgramId><ProgramIndex>${channel.number}</ProgramIndex>"
+                    )
+                    runCatching { sendWithReconnectLocked(profile, session, zapXml, framing, expectReply = false) }
+                    resolveStreamUrlLocked(profile, activeSession ?: session, channel, framing)
+                }
             }
         }
 
     override suspend fun tuneTransponder(profile: ReceiverProfile, tp: TransponderItem): Result<Unit> =
         withContext(Dispatchers.IO) {
-            runCatching {
-                val polCode = if (tp.polarization.equals("H", ignoreCase = true)) 0 else 1
-                val body = "<Frequency>${tp.frequencyMhz}</Frequency>" +
-                    "<SymbolRate>${tp.symbolRateKbps}</SymbolRate>" +
-                    "<Polarization>$polCode</Polarization>"
-                val xml = buildCommandXml(request = 1015, body = body)
-                sendTcpCommand(profile.ipAddress, profile.controlPort, xml, expectReply = false)
-                Unit
+            sessionMutex.withLock {
+                runCatching {
+                    val framing = framingFor(profile)
+                    val session = openOrReuseSessionLocked(profile.ipAddress, profile.controlPort)
+                    val polCode = if (tp.polarization.equals("H", ignoreCase = true)) 0 else 1
+                    val body = "<Frequency>${tp.frequencyMhz}</Frequency>" +
+                        "<SymbolRate>${tp.symbolRateKbps}</SymbolRate>" +
+                        "<Polarization>$polCode</Polarization>"
+                    val xml = buildCommandXml(request = 1015, body = body)
+                    sendWithReconnectLocked(profile, session, xml, framing, expectReply = false)
+                    Unit
+                }
             }
         }
 
     override suspend fun resolveStreamUrl(profile: ReceiverProfile, channel: ChannelItem?): Result<String> =
         withContext(Dispatchers.IO) {
-            runCatching {
-                if (profile.streamUrlOverride.isNotBlank()) {
-                    return@runCatching profile.streamUrlOverride.trim()
+            sessionMutex.withLock {
+                runCatching {
+                    val framing = framingFor(profile)
+                    val session = openOrReuseSessionLocked(profile.ipAddress, profile.controlPort)
+                    resolveStreamUrlLocked(profile, session, channel, framing)
                 }
-                if (channel != null && channel.streamUrl.isNotBlank()) {
-                    return@runCatching channel.streamUrl.trim()
-                }
-                val chId = channel?.id ?: "0"
-                val xml = buildCommandXml(request = 1001, body = "<ProgramId>$chId</ProgramId>")
-                val response = runCatching {
-                    sendTcpCommand(profile.ipAddress, profile.controlPort, xml)
-                }.getOrNull().orEmpty()
-                extractTagValue(response, "StreamUrl")
-                    ?: extractTagValue(response, "URL")
-                    ?: "rtsp://${profile.ipAddress}:${profile.streamPort}/stream/$chId"
             }
         }
 
-    private fun openSocket(ip: String, port: Int): Socket {
-        return wifiHelper?.createLanSocket(ip, port, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS)
+    private fun resolveStreamUrlLocked(
+        profile: ReceiverProfile,
+        session: PersistentSession,
+        channel: ChannelItem?,
+        framing: GmWireFraming
+    ): String {
+        if (profile.streamUrlOverride.isNotBlank()) return profile.streamUrlOverride.trim()
+        if (channel != null && channel.streamUrl.isNotBlank()) return channel.streamUrl.trim()
+
+        val chId = channel?.id ?: "0"
+        val xml = buildCommandXml(request = 1001, body = "<ProgramId>$chId</ProgramId>")
+        val response = runCatching {
+            sendWithReconnectLocked(profile, session, xml, framing)
+        }.getOrNull().orEmpty()
+        return extractTagValue(response, "StreamUrl")
+            ?: extractTagValue(response, "URL")
+            ?: extractJsonField(response, "StreamUrl", "url", "URL")
+            ?: "rtsp://${profile.ipAddress}:${profile.streamPort}/stream/$chId"
+    }
+
+    private fun openOrReuseSessionLocked(ip: String, port: Int): PersistentSession {
+        val current = activeSession
+        if (current != null && current.ip == ip && current.port == port && current.isAlive) {
+            return current
+        }
+        current?.closeQuietly()
+        val socket = wifiHelper?.createLanSocket(ip, port, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS)
             ?: Socket().apply {
-                connect(java.net.InetSocketAddress(ip, port), CONNECT_TIMEOUT_MS)
+                connect(InetSocketAddress(ip, port), CONNECT_TIMEOUT_MS)
                 soTimeout = READ_TIMEOUT_MS
             }
+        runCatching { socket.keepAlive = true; socket.tcpNoDelay = true }
+        val session = PersistentSession(
+            ip = ip,
+            port = port,
+            socket = socket,
+            input = BufferedInputStream(socket.getInputStream())
+        )
+        activeSession = session
+        return session
+    }
+
+    private fun readPassiveBannerLocked(session: PersistentSession): String {
+        val raw = readPassiveRawLocked(session.socket, session.input)
+        return if (raw.isNotEmpty()) decodePayloadBytes(raw) else ""
+    }
+
+    private fun readPassiveRawLocked(socket: Socket, input: BufferedInputStream): ByteArray {
+        val prevTimeout = socket.soTimeout
+        return try {
+            socket.soTimeout = 350
+            val buf = ByteArray(2048)
+            val n = runCatching { input.read(buf) }.getOrDefault(-1)
+            if (n > 0) buf.copyOf(n) else ByteArray(0)
+        } finally {
+            runCatching { socket.soTimeout = prevTimeout }
+        }
+    }
+
+    private fun sendWithReconnectLocked(
+        profile: ReceiverProfile,
+        session: PersistentSession,
+        xmlPayload: String,
+        framing: GmWireFraming,
+        expectReply: Boolean = true
+    ): String {
+        return try {
+            sendOnSessionLocked(session, xmlPayload, framing, expectReply)
+        } catch (_: Throwable) {
+            session.closeQuietly()
+            activeSession = null
+            val fresh = openOrReuseSessionLocked(profile.ipAddress, profile.controlPort)
+            sendOnSessionLocked(fresh, xmlPayload, framing, expectReply)
+        }
+    }
+
+    private fun encodeFrame(xmlPayload: String, framing: GmWireFraming): ByteArray {
+        val payloadBytes = xmlPayload.toByteArray(StandardCharsets.UTF_8)
+        return when (framing) {
+            GmWireFraming.START_LEN -> {
+                val hdr = String.format("Start%04d", payloadBytes.size).toByteArray(StandardCharsets.US_ASCII)
+                hdr + payloadBytes
+            }
+            GmWireFraming.START_LEN_END -> {
+                val hdr = String.format("Start%04d", payloadBytes.size).toByteArray(StandardCharsets.US_ASCII)
+                val end = "End".toByteArray(StandardCharsets.US_ASCII)
+                hdr + payloadBytes + end
+            }
+            GmWireFraming.GCDH_16_LE -> {
+                ByteBuffer.allocate(16 + payloadBytes.size)
+                    .order(ByteOrder.LITTLE_ENDIAN)
+                    .put("GCDH".toByteArray(StandardCharsets.US_ASCII))
+                    .putInt(payloadBytes.size)
+                    .putInt(0)
+                    .putInt(0)
+                    .put(payloadBytes)
+                    .array()
+            }
+            GmWireFraming.GCDH_16_BE -> {
+                ByteBuffer.allocate(16 + payloadBytes.size)
+                    .order(ByteOrder.BIG_ENDIAN)
+                    .put("GCDH".toByteArray(StandardCharsets.US_ASCII))
+                    .putInt(payloadBytes.size)
+                    .putInt(0)
+                    .putInt(0)
+                    .put(payloadBytes)
+                    .array()
+            }
+            GmWireFraming.RAW_LINE -> {
+                (xmlPayload + "\r\n").toByteArray(StandardCharsets.UTF_8)
+            }
+        }
+    }
+
+    private fun sendOnSessionLocked(
+        session: PersistentSession,
+        xmlPayload: String,
+        framing: GmWireFraming,
+        expectReply: Boolean
+    ): String {
+        val packet = encodeFrame(xmlPayload, framing)
+        val out = session.socket.getOutputStream()
+        out.write(packet)
+        out.flush()
+
+        if (!expectReply) {
+            session.socket.soTimeout = 200
+            runCatching {
+                if (session.input.available() > 0) {
+                    val trash = ByteArray(512)
+                    session.input.read(trash)
+                }
+            }
+            session.socket.soTimeout = READ_TIMEOUT_MS
+            return ""
+        }
+
+        return readFramedResponse(session.input)
     }
 
     private fun buildCommandXml(request: Int, body: String = ""): String {
@@ -209,39 +478,16 @@ class GmScreenProtocolClient(
             "<Command request=\"$request\">$body</Command>"
     }
 
-    private fun sendTcpCommand(
-        ip: String,
-        port: Int,
-        xmlPayload: String,
-        expectReply: Boolean = true
-    ): String {
-        openSocket(ip, port).use { socket ->
-            val payloadBytes = xmlPayload.toByteArray(StandardCharsets.UTF_8)
-            val header = String.format("Start%04d", payloadBytes.size).toByteArray(StandardCharsets.US_ASCII)
-
-            val out = socket.getOutputStream()
-            out.write(header)
-            out.write(payloadBytes)
-            out.flush()
-
-            if (!expectReply) {
-                socket.soTimeout = 350
-                runCatching {
-                    val buf = ByteArray(256)
-                    socket.getInputStream().read(buf)
-                }
-                return ""
-            }
-
-            val input = BufferedInputStream(socket.getInputStream())
-            return readFramedResponse(input)
-        }
+    private fun readRawBytesShort(input: InputStream): ByteArray {
+        val buf = ByteArray(4096)
+        val n = runCatching { input.read(buf) }.getOrDefault(-1)
+        return if (n > 0) buf.copyOf(n) else ByteArray(0)
     }
 
     private fun readFramedResponse(input: InputStream): String {
         val headerBuf = ByteArray(16)
         val firstRead = try {
-            input.read(headerBuf, 0, 9)
+            input.read(headerBuf, 0, 16)
         } catch (_: SocketTimeoutException) {
             return ""
         }
@@ -253,12 +499,15 @@ class GmScreenProtocolClient(
         if (prefix.startsWith("Start") && firstRead >= 9) {
             val len = prefix.substring(5, 9).trim().toIntOrNull()
             if (len != null && len in 1..2_000_000) {
-                val body = readExactBytes(input, len)
-                return decodePayloadBytes(body)
+                val out = ByteArrayOutputStream()
+                if (firstRead > 9) out.write(headerBuf, 9, firstRead - 9)
+                val remaining = (len - out.size()).coerceAtLeast(0)
+                if (remaining > 0) out.write(readExactBytes(input, remaining))
+                return decodePayloadBytes(out.toByteArray())
             }
         }
 
-        // Frame 2: "GCDH" + 4-byte length + optional 4-byte header + payload
+        // Frame 2: "GCDH" + 4-byte length + optional 8-byte header + payload
         if (prefix.startsWith("GCDH") && firstRead >= 8) {
             val lenBig = ByteBuffer.wrap(headerBuf, 4, 4).order(ByteOrder.BIG_ENDIAN).int
             val lenLittle = ByteBuffer.wrap(headerBuf, 4, 4).order(ByteOrder.LITTLE_ENDIAN).int
@@ -269,10 +518,11 @@ class GmScreenProtocolClient(
             }
             if (len > 0) {
                 val body = ByteArrayOutputStream()
-                if (firstRead > 8) {
-                    body.write(headerBuf, 8, firstRead - 8)
+                val alreadyReadPayload = (firstRead - 8).coerceAtLeast(0)
+                if (alreadyReadPayload > 0) {
+                    body.write(headerBuf, 8, alreadyReadPayload)
                 }
-                val remaining = (len - body.size()).coerceAtLeast(0)
+                val remaining = (len + 8 - firstRead).coerceAtLeast(0)
                 if (remaining > 0) {
                     body.write(readExactBytes(input, remaining))
                 }
@@ -280,7 +530,7 @@ class GmScreenProtocolClient(
             }
         }
 
-        // Fallback: read raw available XML until timeout or end tag
+        // Fallback: drain currently arriving bytes
         val buffer = ByteArrayOutputStream()
         buffer.write(headerBuf, 0, firstRead)
         val chunk = ByteArray(4096)
@@ -289,7 +539,12 @@ class GmScreenProtocolClient(
             if (n <= 0) break
             buffer.write(chunk, 0, n)
             val text = decodePayloadBytes(buffer.toByteArray())
-            if (text.contains("</Command>") || text.contains("</Response>") || buffer.size() > 512_000) {
+            if (text.contains("</Command>") ||
+                text.contains("</Response>") ||
+                text.contains("</ProgramList>") ||
+                text.contains("</ChannelList>") ||
+                buffer.size() > 512_000
+            ) {
                 return text
             }
         }
@@ -307,49 +562,165 @@ class GmScreenProtocolClient(
         return if (offset == len) body else body.copyOf(offset)
     }
 
+    /**
+     * Scans the first 32 bytes for GZIP (1F 8B), ZLIB (78 9C/DA/01), XML ('<'), or JSON ('{'/'[')
+     * so any GCDH binary sub-header is cleanly stripped before decoding.
+     */
     private fun decodePayloadBytes(raw: ByteArray): String {
         if (raw.isEmpty()) return ""
-        // Check GZIP magic (1F 8B)
-        if (raw.size >= 2 && raw[0] == 0x1F.toByte() && raw[1] == 0x8B.toByte()) {
-            runCatching {
-                GZIPInputStream(ByteArrayInputStream(raw)).use { gz ->
-                    return gz.readBytes().toString(StandardCharsets.UTF_8)
+        val scanLimit = (raw.size - 1).coerceAtMost(32)
+        for (i in 0 until scanLimit) {
+            if (raw[i] == 0x1F.toByte() && raw[i + 1] == 0x8B.toByte()) {
+                runCatching {
+                    GZIPInputStream(ByteArrayInputStream(raw, i, raw.size - i)).use { gz ->
+                        return gz.readBytes().toString(StandardCharsets.UTF_8)
+                    }
+                }
+            }
+            if (raw[i] == 0x78.toByte() && (raw[i + 1] == 0x9C.toByte() || raw[i + 1] == 0xDA.toByte() || raw[i + 1] == 0x01.toByte())) {
+                runCatching {
+                    InflaterInputStream(ByteArrayInputStream(raw, i, raw.size - i)).use { inf ->
+                        return inf.readBytes().toString(StandardCharsets.UTF_8)
+                    }
                 }
             }
         }
-        // Check ZLIB magic (78 9C / 78 DA / 78 01)
-        if (raw.size >= 2 && raw[0] == 0x78.toByte()) {
-            runCatching {
-                InflaterInputStream(ByteArrayInputStream(raw)).use { inf ->
-                    return inf.readBytes().toString(StandardCharsets.UTF_8)
-                }
-            }
-        }
-        // Strip leading binary sub-header before "<?xml" or "<Command" if present
         val asText = raw.toString(StandardCharsets.UTF_8)
-        val xmlStart = asText.indexOf("<?xml").takeIf { it >= 0 } ?: asText.indexOf("<")
+        val xmlStart = asText.indexOf("<?xml").takeIf { it >= 0 }
+            ?: asText.indexOf("<").takeIf { it >= 0 }
+            ?: asText.indexOf("{").takeIf { it >= 0 }
+            ?: asText.indexOf("[")
         return if (xmlStart > 0) asText.substring(xmlStart) else asText
     }
 
-    private fun extractTagValue(xml: String, tagName: String): String? {
-        if (xml.isBlank()) return null
-        return runCatching {
-            val parser = Xml.newPullParser()
-            parser.setInput(StringReader(xml))
-            var event = parser.eventType
-            while (event != XmlPullParser.END_DOCUMENT) {
-                if (event == XmlPullParser.START_TAG && parser.name.equals(tagName, ignoreCase = true)) {
-                    return parser.nextText().trim()
-                }
-                event = parser.next()
-            }
-            null
-        }.getOrNull()
+    private fun toHexPreview(bytes: ByteArray): String {
+        return bytes.take(16).joinToString(" ") { b -> String.format("%02X", b) }
     }
 
-    private fun parseChannelList(xml: String, profile: ReceiverProfile): List<ChannelItem> {
-        if (xml.isBlank()) return emptyList()
+    private fun parseSignalPayload(response: String): SignalTelemetry? {
+        if (response.isBlank()) return null
+
+        val trimmed = response.trim()
+        if (trimmed.startsWith("{")) {
+            runCatching {
+                val obj = JSONObject(trimmed)
+                val s = obj.optInt("SignalStrength", obj.optInt("Strength", obj.optInt("agc", -1)))
+                val q = obj.optInt("SignalQuality", obj.optInt("Quality", obj.optInt("snr", -1)))
+                if (s >= 0 || q >= 0) {
+                    val str = s.coerceIn(0, 100)
+                    val qual = q.coerceIn(0, 100)
+                    return SignalTelemetry(
+                        strengthPercent = str,
+                        qualityPercent = qual,
+                        snrDb = qual * 0.18f,
+                        agcDbm = -95 + (str * 0.55f).toInt(),
+                        isLocked = qual >= 25,
+                        activeChannelName = obj.optString("ProgramName", obj.optString("ServiceName")),
+                        timestampMs = System.currentTimeMillis()
+                    )
+                }
+            }
+        }
+
+        val strength = (extractTagValue(response, "SignalStrength")
+            ?: extractTagValue(response, "Strength")
+            ?: extractTagValue(response, "Level")
+            ?: extractTagValue(response, "SignalIntensity"))?.toIntOrNull()?.coerceIn(0, 100)
+        val quality = (extractTagValue(response, "SignalQuality")
+            ?: extractTagValue(response, "Quality")
+            ?: extractTagValue(response, "SNR"))?.toIntOrNull()?.coerceIn(0, 100)
+
+        if (strength == null && quality == null) return null
+
+        val s = strength ?: 0
+        val q = quality ?: 0
+        val lockedStr = extractTagValue(response, "Lock")
+            ?: extractTagValue(response, "IsLocked")
+            ?: extractTagValue(response, "SignalLock")
+        val isLocked = lockedStr == "1" || lockedStr.equals("true", ignoreCase = true) || q >= 25
+        val sat = extractTagValue(response, "SatelliteName") ?: extractTagValue(response, "SatName") ?: ""
+        val tp = extractTagValue(response, "Transponder") ?: ""
+        val ch = extractTagValue(response, "ProgramName")
+            ?: extractTagValue(response, "ServiceName")
+            ?: extractTagValue(response, "ChannelName")
+            ?: ""
+
+        return SignalTelemetry(
+            strengthPercent = s,
+            qualityPercent = q,
+            snrDb = (q * 0.18f),
+            agcDbm = -95 + (s * 0.55f).toInt(),
+            ber = if (isLocked) 0 else 999,
+            isLocked = isLocked,
+            activeSatellite = sat,
+            activeTransponder = tp,
+            activeChannelName = ch,
+            timestampMs = System.currentTimeMillis()
+        )
+    }
+
+    private fun parseAnyChannelPayload(payload: String, profile: ReceiverProfile): List<ChannelItem> {
+        val trimmed = payload.trim()
+        if (trimmed.isBlank()) return emptyList()
+        if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+            val jsonItems = parseJsonChannelList(trimmed, profile)
+            if (jsonItems.isNotEmpty()) return jsonItems
+        }
+        return parseXmlChannelList(trimmed, profile)
+    }
+
+    private fun parseJsonChannelList(jsonText: String, profile: ReceiverProfile): List<ChannelItem> {
+        val list = mutableListOf<ChannelItem>()
+        runCatching {
+            val array: JSONArray? = when {
+                jsonText.startsWith("[") -> JSONArray(jsonText)
+                else -> {
+                    val obj = JSONObject(jsonText)
+                    obj.optJSONArray("ProgramList")
+                        ?: obj.optJSONArray("ChannelList")
+                        ?: obj.optJSONArray("channels")
+                        ?: obj.optJSONArray("programs")
+                        ?: obj.optJSONArray("services")
+                }
+            }
+            if (array != null) {
+                for (i in 0 until array.length()) {
+                    val item = array.optJSONObject(i) ?: continue
+                    val name = item.optString("ProgramName")
+                        .ifBlank { item.optString("ServiceName") }
+                        .ifBlank { item.optString("ChannelName") }
+                        .ifBlank { item.optString("name") }
+                        .trim()
+                    if (name.isBlank()) continue
+                    val id = item.optString("ProgramId")
+                        .ifBlank { item.optString("ServiceID") }
+                        .ifBlank { item.optString("id") }
+                        .ifBlank { "${i + 1}" }
+                    val num = item.optInt("ProgramIndex", item.optInt("Number", i + 1))
+                    val url = item.optString("StreamUrl")
+                        .ifBlank { item.optString("url") }
+                        .ifBlank { "rtsp://${profile.ipAddress}:${profile.streamPort}/stream/$id" }
+                    list.add(
+                        ChannelItem(
+                            id = id,
+                            number = num,
+                            name = name,
+                            satellite = item.optString("SatelliteName", item.optString("SatName")),
+                            transponder = item.optString("Transponder"),
+                            streamUrl = url,
+                            isHd = item.optInt("IsHD", 0) == 1 || name.contains("HD", true),
+                            isScrambled = item.optInt("Scramble", 0) == 1
+                        )
+                    )
+                }
+            }
+        }
+        return list
+    }
+
+    private fun parseXmlChannelList(xml: String, profile: ReceiverProfile): List<ChannelItem> {
         val items = mutableListOf<ChannelItem>()
+        val itemTags = setOf("program", "channel", "service", "item", "parm")
         runCatching {
             val parser = Xml.newPullParser()
             parser.setInput(StringReader(xml))
@@ -364,39 +735,64 @@ class GmScreenProtocolClient(
             var isScrambled = false
             var isRadio = false
             var inItem = false
+            var activeItemTag = ""
 
             while (event != XmlPullParser.END_DOCUMENT) {
-                val tag = parser.name
+                val tag = parser.name.orEmpty()
+                val lowerTag = tag.lowercase()
                 when (event) {
                     XmlPullParser.START_TAG -> {
-                        if (tag.equals("Program", true) || tag.equals("Channel", true)) {
+                        if (!inItem && lowerTag in itemTags) {
                             inItem = true
-                            currentId = ""
-                            currentName = ""
-                            currentSat = ""
-                            currentTp = ""
-                            currentUrl = ""
-                            currentNum = items.size + 1
+                            activeItemTag = lowerTag
+                            currentId = parser.getAttributeValue(null, "id")
+                                ?: parser.getAttributeValue(null, "ProgramId")
+                                ?: parser.getAttributeValue(null, "ServiceID")
+                                ?: ""
+                            currentName = parser.getAttributeValue(null, "name")
+                                ?: parser.getAttributeValue(null, "ProgramName")
+                                ?: parser.getAttributeValue(null, "ServiceName")
+                                ?: parser.getAttributeValue(null, "ChannelName")
+                                ?: ""
+                            currentSat = parser.getAttributeValue(null, "sat")
+                                ?: parser.getAttributeValue(null, "SatelliteName")
+                                ?: ""
+                            currentTp = parser.getAttributeValue(null, "tp") ?: ""
+                            currentUrl = parser.getAttributeValue(null, "url")
+                                ?: parser.getAttributeValue(null, "StreamUrl")
+                                ?: ""
+                            currentNum = (parser.getAttributeValue(null, "index")
+                                ?: parser.getAttributeValue(null, "number"))?.toIntOrNull()
+                                ?: (items.size + 1)
                             isHd = false
                             isScrambled = false
                             isRadio = false
                         } else if (inItem) {
-                            when (tag.lowercase()) {
-                                "programid", "serviceid", "id" -> currentId = parser.nextText().trim()
-                                "programname", "servicename", "name" -> currentName = parser.nextText().trim()
-                                "programindex", "number", "lcn" -> currentNum = parser.nextText().trim().toIntOrNull() ?: currentNum
-                                "satellitename", "sat" -> currentSat = parser.nextText().trim()
-                                "transponder", "tp" -> currentTp = parser.nextText().trim()
-                                "streamurl", "url" -> currentUrl = parser.nextText().trim()
-                                "ishd", "hd" -> isHd = parser.nextText().trim().let { it == "1" || it.equals("true", true) }
-                                "scramble", "isscrambled" -> isScrambled = parser.nextText().trim().let { it == "1" || it.equals("true", true) }
-                                "tvtype", "isradio" -> isRadio = parser.nextText().trim().let { it == "1" || it.equals("radio", true) }
+                            when (lowerTag) {
+                                "programid", "serviceid", "channelid", "id" ->
+                                    currentId = safeNextText(parser)
+                                "programname", "servicename", "channelname", "title", "name" ->
+                                    currentName = safeNextText(parser)
+                                "programindex", "serviceindex", "channelindex", "number", "lcn", "index" ->
+                                    currentNum = safeNextText(parser).toIntOrNull() ?: currentNum
+                                "satellitename", "satname", "sat" ->
+                                    currentSat = safeNextText(parser)
+                                "transponder", "tp", "tpinfo" ->
+                                    currentTp = safeNextText(parser)
+                                "streamurl", "url" ->
+                                    currentUrl = safeNextText(parser)
+                                "ishd", "hd" ->
+                                    isHd = safeNextText(parser).let { it == "1" || it.equals("true", true) }
+                                "scramble", "isscrambled", "crypt" ->
+                                    isScrambled = safeNextText(parser).let { it == "1" || it.equals("true", true) }
+                                "tvtype", "isradio" ->
+                                    isRadio = safeNextText(parser).let { it == "1" || it.equals("radio", true) }
                             }
                         }
                     }
 
                     XmlPullParser.END_TAG -> {
-                        if ((tag.equals("Program", true) || tag.equals("Channel", true)) && inItem) {
+                        if (inItem && lowerTag == activeItemTag) {
                             inItem = false
                             if (currentName.isNotBlank()) {
                                 val resolvedId = currentId.ifBlank { currentNum.toString() }
@@ -424,6 +820,35 @@ class GmScreenProtocolClient(
             }
         }
         return items
+    }
+
+    private fun safeNextText(parser: XmlPullParser): String {
+        return runCatching { parser.nextText().trim() }.getOrDefault("")
+    }
+
+    private fun extractTagValue(xml: String, tagName: String): String? {
+        if (xml.isBlank()) return null
+        return runCatching {
+            val parser = Xml.newPullParser()
+            parser.setInput(StringReader(xml))
+            var event = parser.eventType
+            while (event != XmlPullParser.END_DOCUMENT) {
+                if (event == XmlPullParser.START_TAG && parser.name.equals(tagName, ignoreCase = true)) {
+                    return parser.nextText().trim()
+                }
+                event = parser.next()
+            }
+            null
+        }.getOrNull()
+    }
+
+    private fun extractJsonField(text: String, vararg keys: String): String? {
+        val trimmed = text.trim()
+        if (!trimmed.startsWith("{")) return null
+        return runCatching {
+            val obj = JSONObject(trimmed)
+            keys.firstNotNullOfOrNull { k -> obj.optString(k).takeIf { it.isNotBlank() } }
+        }.getOrNull()
     }
 
     private fun mapRemoteKeyCode(key: RemoteKey): Int = when (key) {

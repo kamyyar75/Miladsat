@@ -78,6 +78,9 @@ fun ReceiversSettingsScreen(
     savedReceivers: List<ReceiverProfile>,
     scanProgress: ScanProgress,
     settings: AppSettings,
+    diagnosticNote: String = "",
+    isRunningDiagnostics: Boolean = false,
+    onRunDiagnostics: () -> Unit = {},
     onStartScan: () -> Unit,
     onOpenAddManual: () -> Unit,
     onConnectSaved: (ReceiverProfile) -> Unit,
@@ -439,6 +442,52 @@ fun ReceiversSettingsScreen(
                                 selectedContainerColor = SignalCyan.copy(alpha = 0.2f),
                                 selectedLabelColor = SignalCyan
                             )
+                        )
+                    }
+                }
+            }
+        }
+
+        // Protocol Diagnostics Card
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = MidnightCard,
+            shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(1.dp, MidnightBorder)
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("عیب‌یابی پروتکل رسیور", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                    OutlinedButton(
+                        onClick = onRunDiagnostics,
+                        enabled = !isRunningDiagnostics,
+                        border = BorderStroke(1.dp, SignalCyan.copy(alpha = 0.6f))
+                    ) {
+                        Text(
+                            text = if (isRunningDiagnostics) "در حال تست…" else "تست فریم‌ها و پورت",
+                            color = SignalCyan
+                        )
+                    }
+                }
+                if (diagnosticNote.isNotBlank()) {
+                    Surface(
+                        color = MidnightSurface,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, MidnightBorder)
+                    ) {
+                        Text(
+                            text = diagnosticNote,
+                            fontFamily = JetBrainsMonoFamily,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SignalCyan,
+                            modifier = Modifier.padding(10.dp)
                         )
                     }
                 }

@@ -6,6 +6,7 @@ import com.example.data.model.ReceiverProtocol
 import com.example.data.model.RemoteKey
 import com.example.data.model.SignalTelemetry
 import com.example.data.model.TransponderItem
+import java.util.concurrent.ConcurrentHashMap
 
 interface ReceiverClient {
     suspend fun connectAndProbe(profile: ReceiverProfile): Result<String>
@@ -15,6 +16,7 @@ interface ReceiverClient {
     suspend fun zapChannel(profile: ReceiverProfile, channel: ChannelItem): Result<String>
     suspend fun tuneTransponder(profile: ReceiverProfile, tp: TransponderItem): Result<Unit>
     suspend fun resolveStreamUrl(profile: ReceiverProfile, channel: ChannelItem?): Result<String>
+    suspend fun disconnect() {}
 }
 
 class ReceiverClientRouter(
@@ -23,30 +25,105 @@ class ReceiverClientRouter(
     private val directStreamClient: DirectStreamClient
 ) : ReceiverClient {
 
-    private fun delegate(profile: ReceiverProfile): ReceiverClient = when (profile.protocol) {
-        ReceiverProtocol.GMSCREEN_TCP -> gmScreenClient
-        ReceiverProtocol.ENIGMA2_OPENWEBIF -> enigma2Client
-        ReceiverProtocol.DIRECT_STREAM -> directStreamClient
+    private val detectedProtocolByKey = ConcurrentHashMap<String, ReceiverProtocol>()
+
+    private fun keyFor(profile: ReceiverProfile): String = "${profile.ipAddress}:${profile.controlPort}"
+
+    private fun resolvedProfile(profile: ReceiverProfile): Pair<ReceiverProfile, ReceiverClient> {
+        val activeProto = if (profile.protocol == ReceiverProtocol.AUTO_DETECT) {
+            detectedProtocolByKey[keyFor(profile)] ?: ReceiverProtocol.GMSCREEN_TCP
+        } else {
+            profile.protocol
+        }
+        val client = when (activeProto) {
+            ReceiverProtocol.GMSCREEN_TCP, ReceiverProtocol.AUTO_DETECT -> gmScreenClient
+            ReceiverProtocol.ENIGMA2_OPENWEBIF -> enigma2Client
+            ReceiverProtocol.DIRECT_STREAM -> directStreamClient
+        }
+        return profile.copy(protocol = activeProto) to client
     }
 
-    override suspend fun connectAndProbe(profile: ReceiverProfile) =
-        delegate(profile).connectAndProbe(profile)
+    override suspend fun connectAndProbe(profile: ReceiverProfile): Result<String> {
+        if (profile.protocol != ReceiverProtocol.AUTO_DETECT) {
+            return resolvedProfile(profile).second.connectAndProbe(profile)
+        }
 
-    override suspend fun fetchChannels(profile: ReceiverProfile) =
-        delegate(profile).fetchChannels(profile)
+        // Try G-MScreen on requested port (default 20000) and alt port 8000
+        val gmPorts = listOf(profile.controlPort, 20000, 8000).distinct()
+        for (port in gmPorts) {
+            val candidate = profile.copy(controlPort = port, protocol = ReceiverProtocol.GMSCREEN_TCP)
+            val res = gmScreenClient.connectAndProbe(candidate)
+            if (res.isSuccess) {
+                detectedProtocolByKey[keyFor(profile)] = ReceiverProtocol.GMSCREEN_TCP
+                return res
+            }
+        }
 
-    override suspend fun fetchSignal(profile: ReceiverProfile) =
-        delegate(profile).fetchSignal(profile)
+        // Try Enigma2 / OpenWebif on port 80 and 8080
+        val webPorts = listOf(profile.controlPort, 80, 8080).distinct()
+        for (port in webPorts) {
+            val candidate = profile.copy(controlPort = port, streamPort = 8001, protocol = ReceiverProtocol.ENIGMA2_OPENWEBIF)
+            val res = enigma2Client.connectAndProbe(candidate)
+            if (res.isSuccess) {
+                detectedProtocolByKey[keyFor(profile)] = ReceiverProtocol.ENIGMA2_OPENWEBIF
+                return res
+            }
+        }
 
-    override suspend fun sendRemoteKey(profile: ReceiverProfile, key: RemoteKey) =
-        delegate(profile).sendRemoteKey(profile, key)
+        // Fallback to Direct Stream if URL override is set
+        if (profile.streamUrlOverride.isNotBlank()) {
+            val res = directStreamClient.connectAndProbe(profile)
+            if (res.isSuccess) {
+                detectedProtocolByKey[keyFor(profile)] = ReceiverProtocol.DIRECT_STREAM
+                return res
+            }
+        }
 
-    override suspend fun zapChannel(profile: ReceiverProfile, channel: ChannelItem) =
-        delegate(profile).zapChannel(profile, channel)
+        return gmScreenClient.connectAndProbe(profile.copy(protocol = ReceiverProtocol.GMSCREEN_TCP))
+    }
 
-    override suspend fun tuneTransponder(profile: ReceiverProfile, tp: TransponderItem) =
-        delegate(profile).tuneTransponder(profile, tp)
+    override suspend fun fetchChannels(profile: ReceiverProfile): Result<List<ChannelItem>> {
+        val (resolved, client) = resolvedProfile(profile)
+        val primary = client.fetchChannels(resolved)
+        if (primary.isSuccess && primary.getOrNull().orEmpty().isNotEmpty()) {
+            return primary
+        }
+        // In AUTO_DETECT mode, also probe Enigma2 / M3U HTTP endpoints if G-MScreen returned 0 channels
+        if (profile.protocol == ReceiverProtocol.AUTO_DETECT && client !== enigma2Client) {
+            val e2 = enigma2Client.fetchChannels(profile.copy(controlPort = 80, streamPort = 8001))
+            if (e2.isSuccess && e2.getOrNull().orEmpty().isNotEmpty()) {
+                return e2
+            }
+        }
+        return primary
+    }
 
-    override suspend fun resolveStreamUrl(profile: ReceiverProfile, channel: ChannelItem?) =
-        delegate(profile).resolveStreamUrl(profile, channel)
+    override suspend fun fetchSignal(profile: ReceiverProfile): Result<SignalTelemetry> {
+        val (resolved, client) = resolvedProfile(profile)
+        return client.fetchSignal(resolved)
+    }
+
+    override suspend fun sendRemoteKey(profile: ReceiverProfile, key: RemoteKey): Result<Unit> {
+        val (resolved, client) = resolvedProfile(profile)
+        return client.sendRemoteKey(resolved, key)
+    }
+
+    override suspend fun zapChannel(profile: ReceiverProfile, channel: ChannelItem): Result<String> {
+        val (resolved, client) = resolvedProfile(profile)
+        return client.zapChannel(resolved, channel)
+    }
+
+    override suspend fun tuneTransponder(profile: ReceiverProfile, tp: TransponderItem): Result<Unit> {
+        val (resolved, client) = resolvedProfile(profile)
+        return client.tuneTransponder(resolved, tp)
+    }
+
+    override suspend fun resolveStreamUrl(profile: ReceiverProfile, channel: ChannelItem?): Result<String> {
+        val (resolved, client) = resolvedProfile(profile)
+        return client.resolveStreamUrl(resolved, channel)
+    }
+
+    override suspend fun disconnect() {
+        gmScreenClient.disconnect()
+    }
 }

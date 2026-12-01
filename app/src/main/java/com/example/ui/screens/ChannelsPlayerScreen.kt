@@ -111,6 +111,7 @@ fun ChannelsPlayerScreen(
     playerState: StreamPlayerState,
     bufferProfile: BufferProfile,
     lastStreamUrl: String,
+    diagnosticNote: String = "",
     exoPlayerProvider: () -> ExoPlayer,
     onSearchChange: (String) -> Unit,
     onFilterChange: (ChannelFilter) -> Unit,
@@ -339,30 +340,59 @@ fun ChannelsPlayerScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.LiveTv,
-                        contentDescription = null,
-                        tint = SignalCyan.copy(alpha = 0.6f),
-                        modifier = Modifier.size(48.dp)
-                    )
-                    Text(
-                        text = if (connectionStatus is ConnectionStatus.Connected) {
-                            "شبکه‌ای مطابق جستجو یافت نشد یا لیست شبکه‌ها خالی است."
-                        } else {
-                            "برای دریافت خودکار شبکه‌های رسیور متصل شوید، یا از بالا «پخش لینک مستقیم» را بزنید."
-                        },
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = TextSecondary
-                    )
-                    if (connectionStatus !is ConnectionStatus.Connected) {
-                        Button(
-                            onClick = onOpenQuickConnect,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = SignalCyan,
-                                contentColor = MidnightCanvas
+                    if (isRefreshing) {
+                        CircularProgressIndicator(color = SignalCyan)
+                        Text(
+                            text = "در حال دریافت لیست شبکه‌ها از رسیور…",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = SignalCyan
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.LiveTv,
+                            contentDescription = null,
+                            tint = SignalCyan.copy(alpha = 0.6f),
+                            modifier = Modifier.size(48.dp)
+                        )
+                        Text(
+                            text = if (connectionStatus is ConnectionStatus.Connected) {
+                                "لیست شبکه‌ای از رسیور دریافت نشد یا مطابق جستجو نبود."
+                            } else {
+                                "برای دریافت خودکار شبکه‌های رسیور متصل شوید، یا از بالا «پخش لینک مستقیم» را بزنید."
+                            },
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = TextSecondary
+                        )
+                        if (diagnosticNote.isNotBlank() && connectionStatus is ConnectionStatus.Connected) {
+                            Text(
+                                text = diagnosticNote,
+                                fontFamily = JetBrainsMonoFamily,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SignalAmber
                             )
-                        ) {
-                            Text("اتصال به رسیور", fontWeight = FontWeight.Bold)
+                        }
+                        if (connectionStatus is ConnectionStatus.Connected) {
+                            Button(
+                                onClick = onRefreshChannels,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = SignalCyan,
+                                    contentColor = MidnightCanvas
+                                )
+                            ) {
+                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("دریافت مجدد شبکه‌ها", fontWeight = FontWeight.Bold)
+                            }
+                        } else {
+                            Button(
+                                onClick = onOpenQuickConnect,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = SignalCyan,
+                                    contentColor = MidnightCanvas
+                                )
+                            ) {
+                                Text("اتصال به رسیور", fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }
