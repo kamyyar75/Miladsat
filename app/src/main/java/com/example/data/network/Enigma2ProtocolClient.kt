@@ -17,11 +17,19 @@ import java.util.concurrent.TimeUnit
  * Real Enigma2 / OpenWebif HTTP REST client (default port: 80 / 8080, stream port: 8001).
  */
 class Enigma2ProtocolClient(
-    private val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(3, TimeUnit.SECONDS)
-        .readTimeout(4, TimeUnit.SECONDS)
-        .build()
+    private val wifiHelper: WifiNetworkHelper? = null
 ) : ReceiverClient {
+
+    private fun clientFor(ip: String): OkHttpClient {
+        val isLan = ip.startsWith("192.168.") || ip.startsWith("10.") || ip.startsWith("172.")
+        val builder = OkHttpClient.Builder()
+            .connectTimeout(3, TimeUnit.SECONDS)
+            .readTimeout(4, TimeUnit.SECONDS)
+        if (isLan) {
+            wifiHelper?.getWifiSocketFactory()?.let { builder.socketFactory(it) }
+        }
+        return builder.build()
+    }
 
     private fun baseUrl(profile: ReceiverProfile): String =
         "http://${profile.ipAddress}:${profile.controlPort}"
@@ -29,7 +37,7 @@ class Enigma2ProtocolClient(
     override suspend fun connectAndProbe(profile: ReceiverProfile): Result<String> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val jsonText = getText("${baseUrl(profile)}/api/about")
+                val jsonText = getText(profile.ipAddress, "${baseUrl(profile)}/api/about")
                 val json = JSONObject(jsonText)
                 val info = json.optJSONObject("info")
                 val brand = info?.optString("brand").orEmpty()
@@ -41,7 +49,7 @@ class Enigma2ProtocolClient(
     override suspend fun fetchChannels(profile: ReceiverProfile): Result<List<ChannelItem>> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val jsonText = getText("${baseUrl(profile)}/api/getallservices")
+                val jsonText = getText(profile.ipAddress, "${baseUrl(profile)}/api/getallservices")
                 val root = JSONObject(jsonText)
                 val servicesArray = root.optJSONArray("services") ?: return@runCatching emptyList()
                 val channels = mutableListOf<ChannelItem>()
@@ -77,9 +85,9 @@ class Enigma2ProtocolClient(
     override suspend fun fetchSignal(profile: ReceiverProfile): Result<SignalTelemetry> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val signalJson = JSONObject(getText("${baseUrl(profile)}/api/signal"))
+                val signalJson = JSONObject(getText(profile.ipAddress, "${baseUrl(profile)}/api/signal"))
                 val statusJson = runCatching {
-                    JSONObject(getText("${baseUrl(profile)}/api/statusinfo"))
+                    JSONObject(getText(profile.ipAddress, "${baseUrl(profile)}/api/statusinfo"))
                 }.getOrNull()
 
                 val snr = signalJson.optInt("snr", 0).coerceIn(0, 100)
@@ -108,7 +116,7 @@ class Enigma2ProtocolClient(
         withContext(Dispatchers.IO) {
             runCatching {
                 val code = mapEnigmaKeyCode(key)
-                getText("${baseUrl(profile)}/api/remotecontrol?command=$code")
+                getText(profile.ipAddress, "${baseUrl(profile)}/api/remotecontrol?command=$code")
                 Unit
             }
         }
@@ -117,7 +125,7 @@ class Enigma2ProtocolClient(
         withContext(Dispatchers.IO) {
             runCatching {
                 val ref = URLEncoder.encode(channel.serviceRef.ifBlank { channel.id }, "UTF-8")
-                getText("${baseUrl(profile)}/api/zap?sRef=$ref")
+                getText(profile.ipAddress, "${baseUrl(profile)}/api/zap?sRef=$ref")
                 resolveStreamUrl(profile, channel).getOrThrow()
             }
         }
@@ -125,9 +133,7 @@ class Enigma2ProtocolClient(
     override suspend fun tuneTransponder(profile: ReceiverProfile, tp: TransponderItem): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatching {
-                // OpenWebif doesn't expose a universal single-call blind-tune without service ref;
-                // query current signal state to verify tuner responsiveness.
-                getText("${baseUrl(profile)}/api/signal")
+                getText(profile.ipAddress, "${baseUrl(profile)}/api/signal")
                 Unit
             }
         }
@@ -138,7 +144,7 @@ class Enigma2ProtocolClient(
                 if (profile.streamUrlOverride.isNotBlank()) return@runCatching profile.streamUrlOverride.trim()
                 if (channel != null && channel.streamUrl.isNotBlank()) return@runCatching channel.streamUrl.trim()
 
-                val statusJson = JSONObject(getText("${baseUrl(profile)}/api/statusinfo"))
+                val statusJson = JSONObject(getText(profile.ipAddress, "${baseUrl(profile)}/api/statusinfo"))
                 val sRef = statusJson.optString("currservice_serviceref").trim()
                 if (sRef.isNotBlank()) {
                     val encoded = URLEncoder.encode(sRef, "UTF-8")
@@ -149,9 +155,9 @@ class Enigma2ProtocolClient(
             }
         }
 
-    private fun getText(url: String): String {
+    private fun getText(ip: String, url: String): String {
         val request = Request.Builder().url(url).get().build()
-        httpClient.newCall(request).execute().use { resp ->
+        clientFor(ip).newCall(request).execute().use { resp ->
             if (!resp.isSuccessful) {
                 error("HTTP ${resp.code}")
             }

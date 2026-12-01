@@ -17,17 +17,21 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.Inet4Address
 import java.net.InetAddress
-import java.net.InetSocketAddress
 import java.net.NetworkInterface
-import java.net.Socket
 
-class LanScanner(private val context: Context) {
+class LanScanner(
+    private val context: Context,
+    private val wifiHelper: WifiNetworkHelper = WifiNetworkHelper(context)
+) {
 
     fun getLocalIpv4Address(): String? {
         return runCatching {
             val interfaces = NetworkInterface.getNetworkInterfaces() ?: return null
             for (intf in interfaces) {
                 if (!intf.isUp || intf.isLoopback) continue
+                val name = intf.name.orEmpty().lowercase()
+                // Skip VPN tun/ppp interfaces so we discover the real Wi-Fi LAN subnet
+                if (name.startsWith("tun") || name.startsWith("ppp") || name.startsWith("wg")) continue
                 for (addr in intf.inetAddresses) {
                     if (addr is Inet4Address && !addr.isLoopbackAddress) {
                         val ip = addr.hostAddress ?: continue
@@ -42,26 +46,42 @@ class LanScanner(private val context: Context) {
     }
 
     /**
-     * Scans the local /24 subnet concurrently on G-MScreen (20000), OpenWebif (80, 8080),
-     * and RTSP (554) ports, plus sends UDP discovery probes on port 20000.
+     * Scans the local /24 subnet concurrently on G-MScreen (20000, 8000), OpenWebif (80, 8080),
+     * and RTSP (554) ports, using Wi-Fi-bound sockets to avoid VPN capture when possible.
      */
     fun scanLan(): Flow<ScanProgress> = flow {
         val localIp = getLocalIpv4Address()
+        val vpnOn = wifiHelper.isVpnActive()
         if (localIp == null) {
-            emit(ScanProgress(isScanning = false, progress = 1f, localIp = null, devices = emptyList()))
+            emit(
+                ScanProgress(
+                    isScanning = false,
+                    progress = 1f,
+                    localIp = null,
+                    isVpnActive = vpnOn,
+                    devices = emptyList()
+                )
+            )
             return@flow
         }
 
         val prefix = localIp.substringBeforeLast(".")
         val discovered = mutableListOf<DiscoveredDevice>()
-        emit(ScanProgress(isScanning = true, progress = 0.05f, localIp = localIp, devices = emptyList()))
+        emit(
+            ScanProgress(
+                isScanning = true,
+                progress = 0.05f,
+                localIp = localIp,
+                isVpnActive = vpnOn,
+                devices = emptyList()
+            )
+        )
 
-        // 1. Send UDP broadcast probe for G-MScreen/ALi STBs
         sendUdpDiscoveryBroadcast(prefix)
 
-        // 2. Concurrent bounded /24 TCP port probe
         val probePorts = listOf(
             20000 to ReceiverProtocol.GMSCREEN_TCP,
+            8000 to ReceiverProtocol.GMSCREEN_TCP,
             80 to ReceiverProtocol.ENIGMA2_OPENWEBIF,
             8080 to ReceiverProtocol.ENIGMA2_OPENWEBIF,
             554 to ReceiverProtocol.DIRECT_STREAM
@@ -88,6 +108,7 @@ class LanScanner(private val context: Context) {
                     isScanning = true,
                     progress = progress,
                     localIp = localIp,
+                    isVpnActive = vpnOn,
                     devices = discovered.distinctBy { "${it.ipAddress}:${it.openPort}" }
                 )
             )
@@ -98,6 +119,7 @@ class LanScanner(private val context: Context) {
                 isScanning = false,
                 progress = 1f,
                 localIp = localIp,
+                isVpnActive = vpnOn,
                 devices = discovered.distinctBy { "${it.ipAddress}:${it.openPort}" }
             )
         )
@@ -110,15 +132,12 @@ class LanScanner(private val context: Context) {
         for ((port, proto) in ports) {
             val start = System.currentTimeMillis()
             val open = runCatching {
-                Socket().use { sock ->
-                    sock.connect(InetSocketAddress(ip, port), 180)
-                    true
-                }
+                wifiHelper.createLanSocket(ip, port, connectTimeoutMs = 200, readTimeoutMs = 200).use { true }
             }.getOrDefault(false)
             if (open) {
                 val rtt = (System.currentTimeMillis() - start).coerceAtLeast(1L)
                 val label = when (port) {
-                    20000 -> "رسیور G-MScreen ($ip)"
+                    20000, 8000 -> "رسیور G-MScreen ($ip)"
                     554 -> "سرور استریم RTSP ($ip)"
                     else -> "رسیور تحت شبکه ($ip)"
                 }
@@ -163,5 +182,6 @@ data class ScanProgress(
     val isScanning: Boolean = false,
     val progress: Float = 0f,
     val localIp: String? = null,
+    val isVpnActive: Boolean = false,
     val devices: List<DiscoveredDevice> = emptyList()
 )

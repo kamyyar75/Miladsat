@@ -29,6 +29,7 @@ import com.example.data.network.GmScreenProtocolClient
 import com.example.data.network.LanScanner
 import com.example.data.network.ReceiverClientRouter
 import com.example.data.network.ScanProgress
+import com.example.data.network.WifiNetworkHelper
 import com.example.hardware.CompassReading
 import com.example.hardware.CompassSensorManager
 import com.example.hardware.SignalAudioBeeper
@@ -62,12 +63,13 @@ class SatLinkViewModel(application: Application) : AndroidViewModel(application)
     private val channelDao = db.channelDao()
     private val prefsRepo = UserPreferencesRepository(application)
 
+    private val wifiHelper = WifiNetworkHelper(application)
     private val protocolClient = ReceiverClientRouter(
-        gmScreenClient = GmScreenProtocolClient(),
-        enigma2Client = Enigma2ProtocolClient(),
+        gmScreenClient = GmScreenProtocolClient(wifiHelper),
+        enigma2Client = Enigma2ProtocolClient(wifiHelper),
         directStreamClient = DirectStreamClient()
     )
-    private val lanScanner = LanScanner(application)
+    private val lanScanner = LanScanner(application, wifiHelper)
     private val compassManager = CompassSensorManager(application)
     private val audioBeeper = SignalAudioBeeper()
     private val playerManager = StreamPlayerManager(application, viewModelScope)
@@ -280,13 +282,38 @@ class SatLinkViewModel(application: Application) : AndroidViewModel(application)
                     modelInfo = modelInfo,
                     pingMs = rtt
                 )
-                _toastMessage.value = "اتصال به ${updated.name} برقرار شد"
+                _toastMessage.value = "اتصال به ${updated.name} ($modelInfo) برقرار شد"
                 refreshChannels()
             }.onFailure { err ->
-                _connectionStatus.value = ConnectionStatus.Error(
-                    "اتصال به ${profile.ipAddress}:${profile.controlPort} برقرار نشد (${err.localizedMessage ?: "Timeout"})"
-                )
+                val vpnOn = wifiHelper.isVpnActive()
+                val wifiOn = wifiHelper.isWifiConnected()
+                val reasonFa = buildConnectionErrorMessage(profile, err, wifiOn, vpnOn)
+                _connectionStatus.value = ConnectionStatus.Error(reasonFa)
+                _toastMessage.value = reasonFa
             }
+        }
+    }
+
+    private fun buildConnectionErrorMessage(
+        profile: ReceiverProfile,
+        err: Throwable,
+        wifiOn: Boolean,
+        vpnOn: Boolean
+    ): String {
+        val raw = err.localizedMessage ?: err::class.java.simpleName
+        val base = when {
+            !wifiOn -> "وای‌فای گوشی وصل نیست. گوشی و رسیور را به یک مودم متصل کنید."
+            raw.contains("ECONNREFUSED", ignoreCase = true) || raw.contains("refused", ignoreCase = true) ->
+                "رسیور پاسخ نداد (پورت ${profile.controlPort} بسته است). در منوی رسیور بخش Network/Mobile App گزینه G-MScreen را روشن کنید."
+            raw.contains("Timeout", ignoreCase = true) || raw.contains("timed out", ignoreCase = true) ->
+                "پاسخی از ${profile.ipAddress}:${profile.controlPort} دریافت نشد (Timeout). آدرس IP رسیور را چک کنید."
+            else ->
+                "اتصال به ${profile.ipAddress}:${profile.controlPort} برقرار نشد ($raw)"
+        }
+        return if (vpnOn) {
+            "$base\nتوجه: VPN گوشی روشن است و ممکن است مسیر وای‌فای به رسیور را ببندد؛ VPN را موقتاً خاموش کنید."
+        } else {
+            base
         }
     }
 

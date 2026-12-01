@@ -117,15 +117,19 @@ fun RemoteScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Connection prompt banner if disconnected
+            // Connection prompt or error banner if not connected
             if (connectionStatus !is ConnectionStatus.Connected) {
+                val isError = connectionStatus is ConnectionStatus.Error
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
                         .clickable { onOpenQuickConnect() },
-                    color = MidnightCard,
-                    border = BorderStroke(1.dp, SignalCyan.copy(alpha = 0.35f))
+                    color = if (isError) SignalCrimson.copy(alpha = 0.12f) else MidnightCard,
+                    border = BorderStroke(
+                        1.dp,
+                        if (isError) SignalCrimson.copy(alpha = 0.55f) else SignalCyan.copy(alpha = 0.35f)
+                    )
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -133,10 +137,16 @@ fun RemoteScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "برای ارسال فرمان، به رسیور متصل شوید",
+                            text = if (connectionStatus is ConnectionStatus.Error) {
+                                connectionStatus.messageFa
+                            } else {
+                                "برای ارسال فرمان، به رسیور متصل شوید"
+                            },
                             style = MaterialTheme.typography.bodyMedium,
-                            color = TextSecondary
+                            color = if (isError) SignalCrimson else TextSecondary,
+                            modifier = Modifier.weight(1f)
                         )
+                        Spacer(Modifier.width(8.dp))
                         Text(
                             text = "اتصال",
                             style = MaterialTheme.typography.labelLarge,

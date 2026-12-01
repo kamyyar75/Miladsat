@@ -138,6 +138,38 @@ fun ReceiversSettingsScreen(
             }
         }
 
+        if (connectionStatus is ConnectionStatus.Error) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = SignalCrimson.copy(alpha = 0.14f),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, SignalCrimson.copy(alpha = 0.55f))
+            ) {
+                Text(
+                    text = connectionStatus.messageFa,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = SignalCrimson,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
+        }
+
+        if (scanProgress.isVpnActive) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = com.example.ui.theme.SignalAmber.copy(alpha = 0.14f),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, com.example.ui.theme.SignalAmber.copy(alpha = 0.5f))
+            ) {
+                Text(
+                    text = "هشدار: VPN گوشی روشن است. اگر رسیور پیدا نمی‌شود یا وصل نمی‌شود، VPN را موقتاً خاموش کنید تا شبکه محلی وای‌فای باز شود.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = com.example.ui.theme.SignalAmber,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
+        }
+
         // Action Row: Auto LAN Scan + Manual Add
         Row(
             modifier = Modifier.fillMaxWidth(),
