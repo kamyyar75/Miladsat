@@ -14,6 +14,7 @@ import com.example.data.model.BufferProfile
 import com.example.data.model.ChannelItem
 import com.example.data.model.CityLocation
 import com.example.data.model.ConnectionStatus
+import com.example.data.model.CurrentChannelInfo
 import com.example.data.model.DiscoveredDevice
 import com.example.data.model.DishAlignmentAngles
 import com.example.data.model.ReceiverProfile
@@ -73,7 +74,7 @@ class SatLinkViewModel(application: Application) : AndroidViewModel(application)
     private val lanScanner = LanScanner(application, wifiHelper)
     private val compassManager = CompassSensorManager(application)
     private val audioBeeper = SignalAudioBeeper()
-    private val playerManager = StreamPlayerManager(application, viewModelScope)
+    private val playerManager = StreamPlayerManager(application, viewModelScope, wifiHelper)
 
     val settings: StateFlow<AppSettings> = prefsRepo.settingsFlow.stateIn(
         viewModelScope,
@@ -123,6 +124,9 @@ class SatLinkViewModel(application: Application) : AndroidViewModel(application)
 
     private val _isRunningDiagnostics = MutableStateFlow(false)
     val isRunningDiagnostics: StateFlow<Boolean> = _isRunningDiagnostics.asStateFlow()
+
+    private val _currentReceiverChannel = MutableStateFlow<CurrentChannelInfo?>(null)
+    val currentReceiverChannel: StateFlow<CurrentChannelInfo?> = _currentReceiverChannel.asStateFlow()
 
     val playerState: StateFlow<StreamPlayerState> = playerManager.state
 
@@ -202,6 +206,7 @@ class SatLinkViewModel(application: Application) : AndroidViewModel(application)
 
     private var scanJob: Job? = null
     private var signalPollJob: Job? = null
+    private var hasAttemptedAutoConnect = false
 
     init {
         viewModelScope.launch {
@@ -217,6 +222,21 @@ class SatLinkViewModel(application: Application) : AndroidViewModel(application)
                     audioBeeper.stop()
                 }
             }
+        }
+        viewModelScope.launch {
+            combine(savedReceivers, settings) { list, st -> list to st.lastReceiverId }
+                .collect { (list, lastId) ->
+                    if (!hasAttemptedAutoConnect &&
+                        list.isNotEmpty() &&
+                        _connectionStatus.value is ConnectionStatus.Disconnected
+                    ) {
+                        hasAttemptedAutoConnect = true
+                        if (wifiHelper.isWifiConnected()) {
+                            val target = list.firstOrNull { it.id == lastId } ?: list.first()
+                            connectToReceiver(target)
+                        }
+                    }
+                }
         }
     }
 
@@ -291,6 +311,7 @@ class SatLinkViewModel(application: Application) : AndroidViewModel(application)
                 )
                 _toastMessage.value = "اتصال به ${updated.name} ($modelInfo) برقرار شد"
                 refreshChannels()
+                refreshCurrentChannel()
             }.onFailure { err ->
                 val vpnOn = wifiHelper.isVpnActive()
                 val wifiOn = wifiHelper.isWifiConnected()
@@ -328,6 +349,7 @@ class SatLinkViewModel(application: Application) : AndroidViewModel(application)
         stopSignalPolling()
         viewModelScope.launch { protocolClient.disconnect() }
         _connectionStatus.value = ConnectionStatus.Disconnected
+        _currentReceiverChannel.value = null
         _signalTelemetry.value = SignalTelemetry()
         _signalHistory.value = emptyList()
         _diagnosticNote.value = ""
@@ -374,7 +396,11 @@ class SatLinkViewModel(application: Application) : AndroidViewModel(application)
                         )
                     }
                     channelDao.upsertAll(entities)
+                    _currentReceiverChannel.value?.let { cur ->
+                        _currentReceiverChannel.value = enrichCurrentChannel(cur, connected.receiver, list)
+                    }
                     _toastMessage.value = "${list.size} شبکه دریافت شد"
+                    refreshCurrentChannel()
                 } else {
                     _toastMessage.value = "لیست شبکه‌ای از رسیور دریافت نشد"
                 }
@@ -383,6 +409,47 @@ class SatLinkViewModel(application: Application) : AndroidViewModel(application)
                 _toastMessage.value = "خطا در دریافت لیست شبکه‌ها: ${err.localizedMessage ?: "نامشخص"}"
             }
             _isRefreshingChannels.value = false
+        }
+    }
+
+    fun refreshCurrentChannel() {
+        val connected = _connectionStatus.value as? ConnectionStatus.Connected ?: return
+        viewModelScope.launch {
+            protocolClient.fetchCurrentChannel(connected.receiver).onSuccess { rawInfo ->
+                if (rawInfo != null) {
+                    _currentReceiverChannel.value = enrichCurrentChannel(
+                        rawInfo,
+                        connected.receiver,
+                        activeChannels.value
+                    )
+                }
+            }
+        }
+    }
+
+    private fun enrichCurrentChannel(
+        raw: CurrentChannelInfo,
+        receiver: ReceiverProfile,
+        list: List<ChannelItem>
+    ): CurrentChannelInfo {
+        val match = list.firstOrNull { ch ->
+            (raw.programId.isNotBlank() && ch.id == raw.programId) ||
+                (raw.number > 0 && ch.number == raw.number) ||
+                (raw.name.isNotBlank() && ch.name.equals(raw.name, ignoreCase = true))
+        }
+        return if (match != null) {
+            raw.copy(
+                programId = raw.programId.ifBlank { match.id },
+                number = if (raw.number > 0) raw.number else match.number,
+                name = raw.name.ifBlank { match.name },
+                satellite = raw.satellite.ifBlank { match.satellite },
+                transponder = raw.transponder.ifBlank { match.transponder },
+                streamUrl = raw.streamUrl.ifBlank {
+                    match.streamUrl.ifBlank { "http://${receiver.ipAddress}:8085/player.${match.id}" }
+                }
+            )
+        } else {
+            raw
         }
     }
 
@@ -414,11 +481,27 @@ class SatLinkViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val result = protocolClient.zapChannel(connected.receiver, channel)
             result.onSuccess { streamUrl ->
+                _currentReceiverChannel.value = CurrentChannelInfo(
+                    programId = channel.id,
+                    number = channel.number,
+                    name = channel.name,
+                    satellite = channel.satellite,
+                    transponder = channel.transponder,
+                    streamUrl = streamUrl
+                )
                 prefsRepo.setLastStreamUrl(streamUrl)
                 playerManager.playStream(streamUrl, "${channel.number} • ${channel.name}")
             }.onFailure {
                 // If socket zap failed but channel already carries a direct stream URL, attempt direct play
                 if (channel.streamUrl.isNotBlank()) {
+                    _currentReceiverChannel.value = CurrentChannelInfo(
+                        programId = channel.id,
+                        number = channel.number,
+                        name = channel.name,
+                        satellite = channel.satellite,
+                        transponder = channel.transponder,
+                        streamUrl = channel.streamUrl
+                    )
                     playerManager.playStream(channel.streamUrl, "${channel.number} • ${channel.name}")
                 } else {
                     _toastMessage.value = "خطا در تعویض یا دریافت جریان شبکه"
@@ -433,12 +516,86 @@ class SatLinkViewModel(application: Application) : AndroidViewModel(application)
             return
         }
         viewModelScope.launch {
-            protocolClient.zapChannel(connected.receiver, channel).onSuccess {
+            protocolClient.zapChannel(connected.receiver, channel).onSuccess { streamUrl ->
+                _currentReceiverChannel.value = CurrentChannelInfo(
+                    programId = channel.id,
+                    number = channel.number,
+                    name = channel.name,
+                    satellite = channel.satellite,
+                    transponder = channel.transponder,
+                    streamUrl = streamUrl
+                )
                 _toastMessage.value = "شبکه تلویزیون به ${channel.name} تغییر یافت"
             }.onFailure {
                 _toastMessage.value = "ارسال فرمان تغییر شبکه ناموفق بود"
             }
         }
+    }
+
+    fun watchCurrentReceiverChannel() {
+        val connected = _connectionStatus.value as? ConnectionStatus.Connected ?: run {
+            _toastMessage.value = "ابتدا به رسیور متصل شوید"
+            return
+        }
+        viewModelScope.launch {
+            val rawCurrent = _currentReceiverChannel.value
+                ?: protocolClient.fetchCurrentChannel(connected.receiver).getOrNull()
+            if (rawCurrent != null) {
+                val enriched = enrichCurrentChannel(rawCurrent, connected.receiver, activeChannels.value)
+                _currentReceiverChannel.value = enriched
+                val matched = activeChannels.value.firstOrNull { ch ->
+                    (enriched.programId.isNotBlank() && ch.id == enriched.programId) ||
+                        (enriched.number > 0 && ch.number == enriched.number) ||
+                        (enriched.name.isNotBlank() && ch.name.equals(enriched.name, ignoreCase = true))
+                }
+                if (matched != null) {
+                    zapAndPlayChannel(matched)
+                } else {
+                    val tempChannel = ChannelItem(
+                        id = enriched.programId.ifBlank { "1" },
+                        number = enriched.number.coerceAtLeast(1),
+                        name = enriched.name.ifBlank { "شبکه فعلی رسیور" },
+                        satellite = enriched.satellite,
+                        transponder = enriched.transponder,
+                        streamUrl = enriched.streamUrl
+                    )
+                    val url = protocolClient.resolveStreamUrl(connected.receiver, tempChannel)
+                        .getOrElse {
+                            enriched.streamUrl.ifBlank { "http://${connected.receiver.ipAddress}:8085/player.${tempChannel.id}" }
+                        }
+                    prefsRepo.setLastStreamUrl(url)
+                    playerManager.playStream(url, "${tempChannel.number} • ${tempChannel.name}")
+                }
+            } else {
+                val fallback = activeChannels.value.firstOrNull()
+                if (fallback != null) {
+                    zapAndPlayChannel(fallback)
+                } else {
+                    val url = protocolClient.resolveStreamUrl(connected.receiver, null)
+                        .getOrElse { "http://${connected.receiver.ipAddress}:8085/player.1" }
+                    prefsRepo.setLastStreamUrl(url)
+                    playerManager.playStream(url, "پخش زنده رسیور")
+                }
+            }
+        }
+    }
+
+    fun switchReceiverChannelDelta(delta: Int) {
+        val list = activeChannels.value
+        if (list.isEmpty()) {
+            sendRemoteKey(if (delta >= 0) RemoteKey.CH_UP else RemoteKey.CH_DOWN)
+            return
+        }
+        val cur = _currentReceiverChannel.value
+        val currentTitle = playerManager.state.value.currentTitle
+        val currentIndex = list.indexOfFirst { ch ->
+            (cur != null && cur.programId.isNotBlank() && ch.id == cur.programId) ||
+                (cur != null && cur.number > 0 && ch.number == cur.number) ||
+                (currentTitle.isNotBlank() && currentTitle.endsWith(ch.name))
+        }.let { if (it < 0) 0 else it }
+
+        val nextIndex = ((currentIndex + delta) % list.size + list.size) % list.size
+        zapAndPlayChannel(list[nextIndex])
     }
 
     fun playDirectStreamUrl(url: String, title: String = "پخش زنده مستقیم") {
@@ -463,7 +620,15 @@ class SatLinkViewModel(application: Application) : AndroidViewModel(application)
         }
         _lastRemoteKeySent.value = key.labelFa
         viewModelScope.launch {
-            protocolClient.sendRemoteKey(connected.receiver, key).onFailure { err ->
+            protocolClient.sendRemoteKey(connected.receiver, key).onSuccess {
+                if (key == RemoteKey.CH_UP || key == RemoteKey.CH_DOWN ||
+                    key == RemoteKey.OK || key == RemoteKey.RECALL ||
+                    key == RemoteKey.TV_RADIO || key.name.startsWith("NUM_")
+                ) {
+                    delay(400L)
+                    refreshCurrentChannel()
+                }
+            }.onFailure { err ->
                 _toastMessage.value = "خطا در ارسال دکمه ${key.labelFa}: ${err.localizedMessage ?: "قطع ارتباط"}"
             }
         }
@@ -482,6 +647,20 @@ class SatLinkViewModel(application: Application) : AndroidViewModel(application)
                     protocolClient.fetchSignal(connected.receiver).onSuccess { telemetry ->
                         _signalTelemetry.value = telemetry
                         _signalErrorFa.value = null
+                        if (telemetry.activeChannelName.isNotBlank() &&
+                            _currentReceiverChannel.value?.name != telemetry.activeChannelName
+                        ) {
+                            val raw = CurrentChannelInfo(
+                                name = telemetry.activeChannelName,
+                                satellite = telemetry.activeSatellite,
+                                transponder = telemetry.activeTransponder
+                            )
+                            _currentReceiverChannel.value = enrichCurrentChannel(
+                                raw,
+                                connected.receiver,
+                                activeChannels.value
+                            )
+                        }
                         audioBeeper.updateTelemetry(telemetry.qualityPercent, telemetry.isLocked)
                         val updatedHistory = (_signalHistory.value + telemetry).takeLast(60)
                         _signalHistory.value = updatedHistory

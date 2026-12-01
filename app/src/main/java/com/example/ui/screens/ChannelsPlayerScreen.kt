@@ -43,9 +43,12 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -83,6 +86,7 @@ import androidx.media3.ui.PlayerView
 import com.example.data.model.BufferProfile
 import com.example.data.model.ChannelItem
 import com.example.data.model.ConnectionStatus
+import com.example.data.model.CurrentChannelInfo
 import com.example.hardware.StreamPlaybackStatus
 import com.example.hardware.StreamPlayerState
 import com.example.ui.theme.JetBrainsMonoFamily
@@ -112,6 +116,7 @@ fun ChannelsPlayerScreen(
     bufferProfile: BufferProfile,
     lastStreamUrl: String,
     diagnosticNote: String = "",
+    currentReceiverChannel: CurrentChannelInfo? = null,
     exoPlayerProvider: () -> ExoPlayer,
     onSearchChange: (String) -> Unit,
     onFilterChange: (ChannelFilter) -> Unit,
@@ -124,6 +129,8 @@ fun ChannelsPlayerScreen(
     onToggleMute: () -> Unit,
     onStopStream: () -> Unit,
     onBufferProfileChange: (BufferProfile) -> Unit,
+    onWatchCurrentReceiverChannel: () -> Unit = {},
+    onSwitchReceiverChannelDelta: (Int) -> Unit = {},
     onOpenQuickConnect: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -176,6 +183,9 @@ fun ChannelsPlayerScreen(
             exoPlayerProvider = exoPlayerProvider,
             resizeModeIndex = resizeModeIndex,
             isFullscreen = false,
+            currentReceiverChannel = currentReceiverChannel,
+            isConnected = connectionStatus is ConnectionStatus.Connected,
+            onWatchCurrentReceiverChannel = onWatchCurrentReceiverChannel,
             onToggleFullscreen = { isFullscreen = true },
             onTogglePlayPause = onTogglePlayPause,
             onToggleMute = onToggleMute,
@@ -185,6 +195,16 @@ fun ChannelsPlayerScreen(
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
         )
+
+        // Current TV Receiver Channel Sync Strip (matches G-MScreen "Now on TV")
+        if (connectionStatus is ConnectionStatus.Connected) {
+            CurrentReceiverChannelStrip(
+                currentChannel = currentReceiverChannel,
+                onWatchCurrent = onWatchCurrentReceiverChannel,
+                onPrevChannel = { onSwitchReceiverChannelDelta(-1) },
+                onNextChannel = { onSwitchReceiverChannelDelta(1) }
+            )
+        }
 
         // Anti-Freeze Buffer Profile Strip + Direct Stream URL Toggle
         Surface(
@@ -427,6 +447,9 @@ private fun VideoViewport(
     exoPlayerProvider: () -> ExoPlayer,
     resizeModeIndex: Int,
     isFullscreen: Boolean,
+    currentReceiverChannel: CurrentChannelInfo? = null,
+    isConnected: Boolean = false,
+    onWatchCurrentReceiverChannel: () -> Unit = {},
     onToggleFullscreen: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onToggleMute: () -> Unit,
@@ -479,15 +502,37 @@ private fun VideoViewport(
                     modifier = Modifier.size(38.dp)
                 )
                 Text(
-                    text = "شبکه‌ای در حال پخش نیست",
+                    text = if (currentReceiverChannel != null && currentReceiverChannel.name.isNotBlank()) {
+                        "در حال پخش روی تلویزیون: ${currentReceiverChannel.name}"
+                    } else {
+                        "شبکه‌ای در حال پخش نیست"
+                    },
                     style = MaterialTheme.typography.titleMedium,
-                    color = TextPrimary
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    text = "یک شبکه را انتخاب کنید تا با موتور ضد قطع و وصلی پخش شود",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TextSecondary
-                )
+                if (isConnected) {
+                    Button(
+                        onClick = onWatchCurrentReceiverChannel,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = SignalCyan,
+                            contentColor = MidnightCanvas
+                        ),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        modifier = Modifier.testTag("viewport_watch_current_button")
+                    ) {
+                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("پخش همین شبکه روی گوشی", fontWeight = FontWeight.Bold)
+                    }
+                } else {
+                    Text(
+                        text = "یک شبکه را انتخاب کنید تا با موتور ضد قطع و وصلی پخش شود",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary
+                    )
+                }
             }
         }
 
@@ -645,6 +690,108 @@ private fun VideoViewport(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CurrentReceiverChannelStrip(
+    currentChannel: CurrentChannelInfo?,
+    onWatchCurrent: () -> Unit,
+    onPrevChannel: () -> Unit,
+    onNextChannel: () -> Unit
+) {
+    Surface(
+        color = MidnightCardElevated,
+        border = BorderStroke(1.dp, SignalCyan.copy(alpha = 0.45f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("current_receiver_channel_card")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.Tv,
+                contentDescription = null,
+                tint = SignalEmerald,
+                modifier = Modifier.size(20.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                val titleText = when {
+                    currentChannel == null -> "شبکه فعلی رسیور (آماده پخش)"
+                    currentChannel.number > 0 && currentChannel.name.isNotBlank() ->
+                        "${currentChannel.number} • ${currentChannel.name}"
+                    currentChannel.name.isNotBlank() -> currentChannel.name
+                    currentChannel.programId.isNotBlank() -> "شبکه #${currentChannel.programId}"
+                    else -> "شبکه فعلی رسیور"
+                }
+                Text(
+                    text = titleText,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val meta = listOfNotNull(
+                    currentChannel?.satellite?.takeIf { it.isNotBlank() },
+                    currentChannel?.transponder?.takeIf { it.isNotBlank() }
+                ).joinToString(" • ").ifBlank { "همگام با شبکه در حال پخش تلویزیون" }
+                Text(
+                    text = meta,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            IconButton(
+                onClick = onPrevChannel,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("prev_channel_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.SkipPrevious,
+                    contentDescription = "شبکه قبلی",
+                    tint = TextPrimary
+                )
+            }
+
+            IconButton(
+                onClick = onNextChannel,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("next_channel_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.SkipNext,
+                    contentDescription = "شبکه بعدی",
+                    tint = TextPrimary
+                )
+            }
+
+            Button(
+                onClick = onWatchCurrent,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = SignalEmerald,
+                    contentColor = MidnightCanvas
+                ),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("watch_current_channel_button")
+            ) {
+                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("پخش", fontWeight = FontWeight.Bold)
             }
         }
     }

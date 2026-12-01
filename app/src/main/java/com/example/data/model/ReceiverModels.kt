@@ -143,6 +143,15 @@ data class SignalTelemetry(
     val timestampMs: Long = 0L
 )
 
+data class CurrentChannelInfo(
+    val programId: String = "",
+    val number: Int = 0,
+    val name: String = "",
+    val satellite: String = "",
+    val transponder: String = "",
+    val streamUrl: String = ""
+)
+
 data class DiscoveredDevice(
     val ipAddress: String,
     val openPort: Int,

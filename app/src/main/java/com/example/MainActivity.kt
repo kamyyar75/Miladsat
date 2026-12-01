@@ -149,6 +149,7 @@ fun SatLinkRootApp(
     val lastKeySent by viewModel.lastRemoteKeySent.collectAsStateWithLifecycle()
     val diagnosticNote by viewModel.diagnosticNote.collectAsStateWithLifecycle()
     val isRunningDiagnostics by viewModel.isRunningDiagnostics.collectAsStateWithLifecycle()
+    val currentReceiverChannel by viewModel.currentReceiverChannel.collectAsStateWithLifecycle()
 
     var showQuickConnect by remember { mutableStateOf(false) }
     var showAddReceiverDialog by remember { mutableStateOf(false) }
@@ -291,6 +292,7 @@ fun SatLinkRootApp(
                                     bufferProfile = settings.bufferProfile,
                                     lastStreamUrl = settings.lastStreamUrl,
                                     diagnosticNote = diagnosticNote,
+                                    currentReceiverChannel = currentReceiverChannel,
                                     exoPlayerProvider = viewModel::getExoPlayer,
                                     onSearchChange = viewModel::updateChannelSearch,
                                     onFilterChange = viewModel::updateChannelFilter,
@@ -303,6 +305,8 @@ fun SatLinkRootApp(
                                     onToggleMute = viewModel::toggleMuteStream,
                                     onStopStream = viewModel::stopStream,
                                     onBufferProfileChange = viewModel::setBufferProfile,
+                                    onWatchCurrentReceiverChannel = viewModel::watchCurrentReceiverChannel,
+                                    onSwitchReceiverChannelDelta = viewModel::switchReceiverChannelDelta,
                                     onOpenQuickConnect = { showQuickConnect = true }
                                 )
                             }

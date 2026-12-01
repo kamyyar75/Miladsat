@@ -1,6 +1,7 @@
 package com.example.data.network
 
 import com.example.data.model.ChannelItem
+import com.example.data.model.CurrentChannelInfo
 import com.example.data.model.ReceiverProfile
 import com.example.data.model.RemoteKey
 import com.example.data.model.SignalTelemetry
@@ -79,6 +80,24 @@ class Enigma2ProtocolClient(
                     }
                 }
                 channels
+            }
+        }
+
+    override suspend fun fetchCurrentChannel(profile: ReceiverProfile): Result<CurrentChannelInfo?> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val statusJson = JSONObject(getText(profile.ipAddress, "${baseUrl(profile)}/api/statusinfo"))
+                val name = statusJson.optString("currservice_name").trim()
+                val sRef = statusJson.optString("currservice_serviceref").trim()
+                if (name.isBlank() && sRef.isBlank()) return@runCatching null
+                val streamUrl = if (sRef.isNotBlank()) {
+                    "http://${profile.ipAddress}:${profile.streamPort}/${URLEncoder.encode(sRef, "UTF-8")}"
+                } else ""
+                CurrentChannelInfo(
+                    programId = sRef,
+                    name = name,
+                    streamUrl = streamUrl
+                )
             }
         }
 

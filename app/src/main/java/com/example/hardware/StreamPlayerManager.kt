@@ -10,12 +10,14 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import com.example.data.model.BufferProfile
+import com.example.data.network.WifiNetworkHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -47,7 +49,8 @@ data class StreamPlayerState(
 @OptIn(UnstableApi::class)
 class StreamPlayerManager(
     private val context: Context,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    private val wifiHelper: WifiNetworkHelper = WifiNetworkHelper(context)
 ) {
     private val _state = MutableStateFlow(StreamPlayerState())
     val state: StateFlow<StreamPlayerState> = _state.asStateFlow()
@@ -83,17 +86,20 @@ class StreamPlayerManager(
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
-        val httpFactory = DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(8_000)
-            .setReadTimeoutMs(12_000)
-            .setUserAgent("SatLink-STB-Player/1.0")
+        val httpFactory = WifiOkHttpDataSource.Factory(
+            wifiHelper = wifiHelper,
+            userAgent = "SatLink-STB-Player/1.0"
+        )
+
+        val extractorsFactory = DefaultExtractorsFactory()
+            .setTsExtractorFlags(DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES)
+            .setConstantBitrateSeekingEnabled(true)
 
         val resilientErrorPolicy = object : DefaultLoadErrorHandlingPolicy(6) {
             override fun getMinimumLoadableRetryCount(dataType: Int): Int = 8
         }
 
-        val mediaSourceFactory = DefaultMediaSourceFactory(context)
+        val mediaSourceFactory = DefaultMediaSourceFactory(context, extractorsFactory)
             .setDataSourceFactory(httpFactory)
             .setLoadErrorHandlingPolicy(resilientErrorPolicy)
 

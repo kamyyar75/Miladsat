@@ -1,6 +1,7 @@
 package com.example.data.network
 
 import com.example.data.model.ChannelItem
+import com.example.data.model.CurrentChannelInfo
 import com.example.data.model.ReceiverProfile
 import com.example.data.model.ReceiverProtocol
 import com.example.data.model.RemoteKey
@@ -11,6 +12,7 @@ import java.util.concurrent.ConcurrentHashMap
 interface ReceiverClient {
     suspend fun connectAndProbe(profile: ReceiverProfile): Result<String>
     suspend fun fetchChannels(profile: ReceiverProfile): Result<List<ChannelItem>>
+    suspend fun fetchCurrentChannel(profile: ReceiverProfile): Result<CurrentChannelInfo?> = Result.success(null)
     suspend fun fetchSignal(profile: ReceiverProfile): Result<SignalTelemetry>
     suspend fun sendRemoteKey(profile: ReceiverProfile, key: RemoteKey): Result<Unit>
     suspend fun zapChannel(profile: ReceiverProfile, channel: ChannelItem): Result<String>
@@ -26,55 +28,66 @@ class ReceiverClientRouter(
 ) : ReceiverClient {
 
     private val detectedProtocolByKey = ConcurrentHashMap<String, ReceiverProtocol>()
+    private val resolvedProfileByKey = ConcurrentHashMap<String, ReceiverProfile>()
 
     private fun keyFor(profile: ReceiverProfile): String = "${profile.ipAddress}:${profile.controlPort}"
 
     private fun resolvedProfile(profile: ReceiverProfile): Pair<ReceiverProfile, ReceiverClient> {
-        val activeProto = if (profile.protocol == ReceiverProtocol.AUTO_DETECT) {
+        val activeProfile = resolvedProfileByKey[keyFor(profile)] ?: profile
+        val activeProto = if (activeProfile.protocol == ReceiverProtocol.AUTO_DETECT) {
             detectedProtocolByKey[keyFor(profile)] ?: ReceiverProtocol.GMSCREEN_TCP
         } else {
-            profile.protocol
+            activeProfile.protocol
         }
         val client = when (activeProto) {
             ReceiverProtocol.GMSCREEN_TCP, ReceiverProtocol.AUTO_DETECT -> gmScreenClient
             ReceiverProtocol.ENIGMA2_OPENWEBIF -> enigma2Client
             ReceiverProtocol.DIRECT_STREAM -> directStreamClient
         }
-        return profile.copy(protocol = activeProto) to client
+        return activeProfile.copy(protocol = activeProto) to client
     }
 
     override suspend fun connectAndProbe(profile: ReceiverProfile): Result<String> {
         if (profile.protocol != ReceiverProtocol.AUTO_DETECT) {
-            return resolvedProfile(profile).second.connectAndProbe(profile)
+            val client = resolvedProfile(profile).second
+            val res = client.connectAndProbe(profile)
+            if (res.isSuccess) {
+                resolvedProfileByKey[keyFor(profile)] = profile
+                detectedProtocolByKey[keyFor(profile)] = profile.protocol
+            }
+            return res
         }
 
-        // Try G-MScreen on requested port (default 20000) and alt port 8000
+        // 1. Try G-MScreen on requested port (default 20000) and alt port 8000
         val gmPorts = listOf(profile.controlPort, 20000, 8000).distinct()
         for (port in gmPorts) {
-            val candidate = profile.copy(controlPort = port, protocol = ReceiverProtocol.GMSCREEN_TCP)
+            val candidate = profile.copy(controlPort = port, streamPort = 8085, protocol = ReceiverProtocol.GMSCREEN_TCP)
             val res = gmScreenClient.connectAndProbe(candidate)
             if (res.isSuccess) {
                 detectedProtocolByKey[keyFor(profile)] = ReceiverProtocol.GMSCREEN_TCP
+                resolvedProfileByKey[keyFor(profile)] = candidate
                 return res
             }
         }
 
-        // Try Enigma2 / OpenWebif on port 80 and 8080
+        // 2. Try Enigma2 / OpenWebif on port 80 and 8080
         val webPorts = listOf(profile.controlPort, 80, 8080).distinct()
         for (port in webPorts) {
             val candidate = profile.copy(controlPort = port, streamPort = 8001, protocol = ReceiverProtocol.ENIGMA2_OPENWEBIF)
             val res = enigma2Client.connectAndProbe(candidate)
             if (res.isSuccess) {
                 detectedProtocolByKey[keyFor(profile)] = ReceiverProtocol.ENIGMA2_OPENWEBIF
+                resolvedProfileByKey[keyFor(profile)] = candidate
                 return res
             }
         }
 
-        // Fallback to Direct Stream if URL override is set
+        // 3. Fallback to Direct Stream if URL override is provided
         if (profile.streamUrlOverride.isNotBlank()) {
             val res = directStreamClient.connectAndProbe(profile)
             if (res.isSuccess) {
                 detectedProtocolByKey[keyFor(profile)] = ReceiverProtocol.DIRECT_STREAM
+                resolvedProfileByKey[keyFor(profile)] = profile
                 return res
             }
         }
@@ -88,19 +101,39 @@ class ReceiverClientRouter(
         if (primary.isSuccess && primary.getOrNull().orEmpty().isNotEmpty()) {
             return primary
         }
-        // In AUTO_DETECT mode, also probe Enigma2 / M3U HTTP endpoints if G-MScreen returned 0 channels
-        if (profile.protocol == ReceiverProtocol.AUTO_DETECT && client !== enigma2Client) {
-            val e2 = enigma2Client.fetchChannels(profile.copy(controlPort = 80, streamPort = 8001))
-            if (e2.isSuccess && e2.getOrNull().orEmpty().isNotEmpty()) {
-                return e2
+        if (client !== enigma2Client) {
+            for (httpPort in listOf(80, 8080, 8085)) {
+                val e2 = enigma2Client.fetchChannels(profile.copy(controlPort = httpPort, streamPort = 8001))
+                if (e2.isSuccess && e2.getOrNull().orEmpty().isNotEmpty()) {
+                    return e2
+                }
             }
+        }
+        return primary
+    }
+
+    override suspend fun fetchCurrentChannel(profile: ReceiverProfile): Result<CurrentChannelInfo?> {
+        val (resolved, client) = resolvedProfile(profile)
+        val primary = client.fetchCurrentChannel(resolved)
+        if (primary.isSuccess && primary.getOrNull() != null) {
+            return primary
+        }
+        if (client !== enigma2Client) {
+            val e2 = enigma2Client.fetchCurrentChannel(profile.copy(controlPort = 80, streamPort = 8001))
+            if (e2.isSuccess && e2.getOrNull() != null) return e2
         }
         return primary
     }
 
     override suspend fun fetchSignal(profile: ReceiverProfile): Result<SignalTelemetry> {
         val (resolved, client) = resolvedProfile(profile)
-        return client.fetchSignal(resolved)
+        val primary = client.fetchSignal(resolved)
+        if (primary.isSuccess) return primary
+        if (client !== enigma2Client) {
+            val e2 = enigma2Client.fetchSignal(profile.copy(controlPort = 80, streamPort = 8001))
+            if (e2.isSuccess) return e2
+        }
+        return primary
     }
 
     override suspend fun sendRemoteKey(profile: ReceiverProfile, key: RemoteKey): Result<Unit> {
