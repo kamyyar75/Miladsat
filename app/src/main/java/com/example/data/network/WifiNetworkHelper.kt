@@ -35,6 +35,10 @@ class WifiNetworkHelper(private val context: Context) {
         return runCatching {
             cm.allNetworks.firstOrNull { net ->
                 val caps = cm.getNetworkCapabilities(net)
+                caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true &&
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            } ?: cm.allNetworks.firstOrNull { net ->
+                val caps = cm.getNetworkCapabilities(net)
                 caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
             }
         }.getOrNull()
@@ -42,6 +46,10 @@ class WifiNetworkHelper(private val context: Context) {
 
     fun getWifiSocketFactory(): SocketFactory? {
         return findWifiNetwork()?.socketFactory
+    }
+
+    fun bindDatagramSocket(socket: java.net.DatagramSocket) {
+        runCatching { findWifiNetwork()?.bindSocket(socket) }
     }
 
     fun createLanSocket(ip: String, port: Int, connectTimeoutMs: Int, readTimeoutMs: Int): Socket {

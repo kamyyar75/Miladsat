@@ -95,6 +95,7 @@ class LanScanner(
         val probePorts = listOf(
             20000 to ReceiverProtocol.GMSCREEN_TCP,
             8000 to ReceiverProtocol.GMSCREEN_TCP,
+            2871 to ReceiverProtocol.GMSCREEN_TCP,
             80 to ReceiverProtocol.ENIGMA2_OPENWEBIF,
             8080 to ReceiverProtocol.ENIGMA2_OPENWEBIF,
             8085 to ReceiverProtocol.GMSCREEN_TCP,
@@ -151,7 +152,7 @@ class LanScanner(
             if (open) {
                 val rtt = (System.currentTimeMillis() - start).coerceAtLeast(1L)
                 val label = when (port) {
-                    20000, 8000, 8085 -> "رسیور G-MScreen ($ip)"
+                    20000, 8000, 2871, 8085 -> "رسیور G-MScreen ($ip)"
                     554 -> "سرور استریم RTSP ($ip)"
                     else -> "رسیور تحت شبکه ($ip)"
                 }
@@ -174,16 +175,58 @@ class LanScanner(
         runCatching {
             multicastLock?.setReferenceCounted(false)
             multicastLock?.acquire()
+
+            // 1. Listen briefly on G-MScreen's native UDP broadcast port 25860 (108-byte XOR-0x5B beacons)
+            runCatching {
+                DatagramSocket(25860).use { beaconSock ->
+                    beaconSock.reuseAddress = true
+                    beaconSock.broadcast = true
+                    wifiHelper.bindDatagramSocket(beaconSock)
+                    beaconSock.soTimeout = 700
+                    val buf = ByteArray(512)
+                    val deadline = System.currentTimeMillis() + 900L
+                    while (System.currentTimeMillis() < deadline) {
+                        val pkt = DatagramPacket(buf, buf.size)
+                        try {
+                            beaconSock.receive(pkt)
+                            val senderIp = pkt.address?.hostAddress ?: continue
+                            if (senderIp == localIp) continue
+                            val raw = pkt.data.copyOf(pkt.length)
+                            val decoded = GmScreenProtocolClient.decodeDiscoveryBytes(raw)
+                            val label = if (decoded.isNotBlank()) {
+                                "$decoded ($senderIp)"
+                            } else {
+                                "رسیور G-MScreen ($senderIp)"
+                            }
+                            hits.add(
+                                DiscoveredDevice(
+                                    ipAddress = senderIp,
+                                    openPort = 20000,
+                                    guessedProtocol = ReceiverProtocol.GMSCREEN_TCP,
+                                    latencyMs = 5L,
+                                    hostLabel = label
+                                )
+                            )
+                        } catch (_: SocketTimeoutException) {
+                            break
+                        }
+                    }
+                }
+            }
+
+            // 2. Active UDP broadcast probe on 25860 / 20000 / 25600 / 19999
             DatagramSocket().use { sock ->
                 sock.broadcast = true
+                wifiHelper.bindDatagramSocket(sock)
                 sock.soTimeout = 450
                 val probes = listOf(
                     "G-MScreen_Discovery".toByteArray(StandardCharsets.UTF_8),
+                    """Start0000023End<Command request="998" />""".toByteArray(StandardCharsets.UTF_8),
                     """Start0000016End{"request":"14"}""".toByteArray(StandardCharsets.UTF_8),
                     """<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><Command request="14" />""".toByteArray(StandardCharsets.UTF_8)
                 )
                 val targets = listOf("255.255.255.255", "$prefix.255")
-                val udpPorts = listOf(20000, 25600, 19999)
+                val udpPorts = listOf(25860, 20000, 25600, 19999)
                 targets.forEach { target ->
                     val addr = InetAddress.getByName(target)
                     udpPorts.forEach { port ->
@@ -201,9 +244,13 @@ class LanScanner(
                         sock.receive(pkt)
                         val senderIp = pkt.address?.hostAddress ?: continue
                         if (senderIp == localIp) continue
-                        val msg = GmScreenProtocolClient.decodePayloadBytes(pkt.data.copyOf(pkt.length))
-                        val label = if (msg.contains("ProductName", true)) {
+                        val raw = pkt.data.copyOf(pkt.length)
+                        val decoded = GmScreenProtocolClient.decodeDiscoveryBytes(raw)
+                            .ifBlank { GmScreenProtocolClient.decodePayloadBytes(raw) }
+                        val label = if (decoded.contains("ProductName", true)) {
                             "رسیور G-MScreen ($senderIp)"
+                        } else if (decoded.isNotBlank() && decoded.length < 40) {
+                            "$decoded ($senderIp)"
                         } else {
                             "رسیور شناسایی‌شده ($senderIp)"
                         }
@@ -225,7 +272,7 @@ class LanScanner(
         runCatching {
             if (multicastLock?.isHeld == true) multicastLock.release()
         }
-        return hits
+        return hits.distinctBy { it.ipAddress }
     }
 }
 

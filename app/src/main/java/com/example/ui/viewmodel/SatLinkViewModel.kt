@@ -332,14 +332,16 @@ class SatLinkViewModel(application: Application) : AndroidViewModel(application)
         val base = when {
             !wifiOn -> "وای‌فای گوشی وصل نیست. گوشی و رسیور را به یک مودم متصل کنید."
             raw.contains("ECONNREFUSED", ignoreCase = true) || raw.contains("refused", ignoreCase = true) ->
-                "رسیور پاسخ نداد (پورت ${profile.controlPort} بسته است). در منوی رسیور بخش Network/Mobile App گزینه G-MScreen را روشن کنید."
+                "رسیور پاسخ نداد (پورت ${profile.controlPort} بسته است). در منوی رسیور بخش Network/Mobile App گزینه G-MScreen یا Sat2IP را روشن کنید."
+            raw.contains("ECONNRESET", ignoreCase = true) || raw.contains("Broken pipe", ignoreCase = true) || raw.contains("G-MScreen", ignoreCase = true) ->
+                "رسیور به دستور G-MScreen پاسخ نداد یا اتصال را بست. توجه: رسیورها هم‌زمان فقط به یک گوشی وصل می‌شوند؛ اگر برنامه رسمی G-MScreen باز است آن را کامل ببندید."
             raw.contains("Timeout", ignoreCase = true) || raw.contains("timed out", ignoreCase = true) ->
-                "پاسخی از ${profile.ipAddress}:${profile.controlPort} دریافت نشد (Timeout). آدرس IP رسیور را چک کنید."
+                "پاسخی از ${profile.ipAddress}:${profile.controlPort} دریافت نشد (Timeout). آدرس IP رسیور و بسته بودن برنامه G-MScreen اصلی را چک کنید."
             else ->
                 "اتصال به ${profile.ipAddress}:${profile.controlPort} برقرار نشد ($raw)"
         }
         return if (vpnOn) {
-            "$base\nتوجه: VPN گوشی روشن است و ممکن است مسیر وای‌فای به رسیور را ببندد؛ VPN را موقتاً خاموش کنید."
+            "$base\nتوجه: VPN گوشی روشن است؛ در صورت خطا یک بار VPN را خاموش و تست کنید."
         } else {
             base
         }

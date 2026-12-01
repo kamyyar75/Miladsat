@@ -58,8 +58,8 @@ class ReceiverClientRouter(
             return res
         }
 
-        // 1. Try G-MScreen on requested port (default 20000) and alt port 8000
-        val gmPorts = listOf(profile.controlPort, 20000, 8000).distinct()
+        // 1. Try G-MScreen on requested port (default 20000) and alt ports 8000, 2871
+        val gmPorts = listOf(profile.controlPort, 20000, 8000, 2871).distinct()
         for (port in gmPorts) {
             val candidate = profile.copy(controlPort = port, streamPort = 8085, protocol = ReceiverProtocol.GMSCREEN_TCP)
             val res = gmScreenClient.connectAndProbe(candidate)

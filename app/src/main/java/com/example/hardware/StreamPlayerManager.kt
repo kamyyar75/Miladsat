@@ -92,7 +92,10 @@ class StreamPlayerManager(
         )
 
         val extractorsFactory = DefaultExtractorsFactory()
-            .setTsExtractorFlags(DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES)
+            .setTsExtractorFlags(
+                DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
+                    DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
+            )
             .setConstantBitrateSeekingEnabled(true)
 
         val resilientErrorPolicy = object : DefaultLoadErrorHandlingPolicy(6) {

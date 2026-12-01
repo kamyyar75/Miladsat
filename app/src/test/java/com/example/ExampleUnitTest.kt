@@ -1,11 +1,13 @@
 package com.example
 
 import com.example.data.model.BufferProfile
+import com.example.data.model.ReceiverProfile
 import com.example.data.model.ReceiverProtocol
 import com.example.data.model.SatelliteCatalog
 import com.example.data.network.GmScreenProtocolClient
 import com.example.data.network.GmWireFraming
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.BufferedInputStream
@@ -18,6 +20,15 @@ import java.util.zip.DeflaterOutputStream
 import java.util.zip.GZIPOutputStream
 
 class ExampleUnitTest {
+    private val testProfile = ReceiverProfile(
+        id = 1L,
+        name = "MediaStar V600",
+        ipAddress = "192.168.1.50",
+        controlPort = 20000,
+        streamPort = 8085,
+        protocol = ReceiverProtocol.GMSCREEN_TCP
+    )
+
     @Test
     fun tehran_yahsat_alignment_angles_are_valid() {
         val angles = SatelliteCatalog.calculateAlignment(
@@ -45,6 +56,75 @@ class ExampleUnitTest {
 
         val decoded = GmScreenProtocolClient.readFramedResponse(BufferedInputStream(ByteArrayInputStream(packet)))
         assertEquals(json, decoded)
+    }
+
+    @Test
+    fun gmscreen_start7end_zlib_json_roundtrip_decodes_cleanly() {
+        val json = """{"request":"0","FromIndex":"0","ToIndex":"99"}"""
+        val packet = GmScreenProtocolClient.encodeFrame(json, GmWireFraming.START_7_END_ZLIB_JSON, commandHint = 0)
+        val decoded = GmScreenProtocolClient.readFramedPacket(BufferedInputStream(ByteArrayInputStream(packet)))
+        assertNotNull(decoded)
+        assertEquals(json, decoded?.text)
+    }
+
+    @Test
+    fun gmscreen_nested_gcdh_with_0x7b_length_strips_header_before_json_parse() {
+        // Length = 123 (0x7B = '{' in ASCII!) — naive indexOf('{') used to slice inside GCDH header!
+        val jsonBuilder = StringBuilder("""{"array":[{"ProgramId":"77","ProgramIndex":12,"ProgramName":"Gem TV""")
+        while (jsonBuilder.toString().toByteArray(StandardCharsets.UTF_8).size < 121) {
+            jsonBuilder.append(' ')
+        }
+        val json = jsonBuilder.append(""""}]}""").toString()
+        val rawPayload = json.toByteArray(StandardCharsets.UTF_8)
+        // Ensure test hits an exact length containing 0x7B byte ('{') in little endian header
+        val paddedBytes = if (rawPayload.size == 123) rawPayload else rawPayload.copyOf(123).also {
+            it[it.size - 3] = '"'.code.toByte()
+            it[it.size - 2] = '}'.code.toByte()
+            it[it.size - 1] = ']'.code.toByte()
+        }
+        val adjustedJsonBytes = run {
+            val base = """{"array":[{"ProgramId":"77","ProgramIndex":12,"ProgramName":"Gem TV HD","Note":""".toByteArray(StandardCharsets.UTF_8) +
+                "\"".toByteArray(StandardCharsets.UTF_8)
+            val suffix = """"}]}""".toByteArray(StandardCharsets.UTF_8)
+            val padLen = 123 - base.size - suffix.size
+            val pad = "x".repeat(padLen).toByteArray(StandardCharsets.UTF_8)
+            base + pad + suffix
+        }
+        assertEquals(123, adjustedJsonBytes.size)
+
+        val packet = GmScreenProtocolClient.encodeFrame(
+            payload = String(adjustedJsonBytes, StandardCharsets.UTF_8),
+            framing = GmWireFraming.START_7_END_ZLIB_GCDH_JSON,
+            commandHint = 2001
+        )
+        val decoded = GmScreenProtocolClient.readFramedPacket(BufferedInputStream(ByteArrayInputStream(packet)))
+        assertNotNull(decoded)
+        assertEquals(2001, decoded?.msgType)
+        assertEquals(String(adjustedJsonBytes, StandardCharsets.UTF_8), decoded?.text)
+        val cur = GmScreenProtocolClient.parseCurrentChannelPayload(decoded!!.text, testProfile)
+        assertNotNull(cur)
+        assertEquals("77", cur?.programId)
+        assertEquals("Gem TV HD", cur?.name)
+    }
+
+    @Test
+    fun gmscreen_xor5b_reversed_108_byte_login_and_discovery_decode_cleanly() {
+        val plain = ByteArray(108)
+        val modelBytes = "MS-V600-GX".toByteArray(StandardCharsets.US_ASCII)
+        System.arraycopy(modelBytes, 0, plain, 12, modelBytes.size)
+
+        val encoded = ByteArray(108)
+        for (i in plain.indices) {
+            encoded[107 - i] = (plain[i].toInt() xor 0x5B).toByte()
+        }
+
+        val discoveryModel = GmScreenProtocolClient.decodeDiscoveryBytes(encoded)
+        assertEquals("MS-V600-GX", discoveryModel)
+
+        val pkt = GmScreenProtocolClient.readFramedPacket(BufferedInputStream(ByteArrayInputStream(encoded)))
+        assertNotNull(pkt)
+        assertTrue(pkt!!.isXor5BLoginBlock)
+        assertTrue(pkt.text.contains("MS-V600-GX"))
     }
 
     @Test
@@ -94,5 +174,24 @@ class ExampleUnitTest {
         }.toByteArray()
         val prefixed = byteArrayOf(0x00, 0x01, 0x02, 0x03) + gzipped
         assertEquals(payload, GmScreenProtocolClient.decodePayloadBytes(prefixed))
+    }
+
+    @Test
+    fun gmscreen_signal_and_channel_parsers_handle_gx_and_ali_payloads() {
+        val jsonSignal = """{"request":"1016","array":[{"SignalStrength":"204","SignalQuality":"76","Lock":"1","CurProgramName":"Varzesh HD"}]}"""
+        val sig = GmScreenProtocolClient.parseSignalPayload(jsonSignal)
+        assertNotNull(sig)
+        assertEquals(80, sig!!.strengthPercent)
+        assertEquals(76, sig.qualityPercent)
+        assertTrue(sig.isLocked)
+        assertEquals("Varzesh HD", sig.activeChannelName)
+
+        val jsonChannels = """{"array":[{"ProgramId":"501","ProgramIndex":5,"ProgramName":"Nasim HD","SatelliteName":"Badr 26E","IsHD":"1"}]}"""
+        val channels = GmScreenProtocolClient.parseAnyChannelPayload(jsonChannels, testProfile)
+        assertEquals(1, channels.size)
+        assertEquals("501", channels[0].id)
+        assertEquals(5, channels[0].number)
+        assertEquals("Nasim HD", channels[0].name)
+        assertTrue(channels[0].isHd)
     }
 }
