@@ -5,40 +5,37 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
-private val SatLinkDarkColorScheme = darkColorScheme(
-    primary = SignalCyan,
-    onPrimary = MidnightCanvas,
-    primaryContainer = MidnightCardElevated,
-    onPrimaryContainer = SignalCyan,
-    secondary = SignalEmerald,
-    onSecondary = MidnightCanvas,
-    secondaryContainer = ColorTokens.EmeraldContainer,
-    onSecondaryContainer = SignalEmerald,
-    tertiary = SignalAmber,
-    onTertiary = MidnightCanvas,
-    background = MidnightCanvas,
+private val DishProDarkColorScheme = darkColorScheme(
+    primary = BroadcastEmerald,
+    onPrimary = ObsidianCanvas,
+    primaryContainer = Color(0xFF0B2F21),
+    onPrimaryContainer = BroadcastEmerald,
+    secondary = BroadcastAmber,
+    onSecondary = ObsidianCanvas,
+    secondaryContainer = Color(0xFF2D1E08),
+    onSecondaryContainer = BroadcastAmber,
+    tertiary = TelemetrySky,
+    onTertiary = ObsidianCanvas,
+    background = ObsidianCanvas,
     onBackground = TextPrimary,
-    surface = MidnightSurface,
+    surface = ObsidianSurface,
     onSurface = TextPrimary,
-    surfaceVariant = MidnightCard,
+    surfaceVariant = SlateCard,
     onSurfaceVariant = TextSecondary,
-    surfaceContainerLowest = MidnightCanvas,
-    surfaceContainerLow = MidnightSurface,
-    surfaceContainer = MidnightCard,
-    surfaceContainerHigh = MidnightCardElevated,
-    outline = MidnightBorder,
-    outlineVariant = MidnightBorder,
-    error = SignalCrimson,
-    onError = MidnightCanvas
+    surfaceContainerLowest = ObsidianCanvas,
+    surfaceContainerLow = ObsidianSurface,
+    surfaceContainer = SlateCard,
+    surfaceContainerHigh = SlateCardElevated,
+    outline = SlateBorder,
+    outlineVariant = SlateBorder,
+    error = AlertCoral,
+    onError = ObsidianCanvas
 )
 
-private object ColorTokens {
-    val EmeraldContainer = androidx.compose.ui.graphics.Color(0xFF0B2B1E)
-}
-
-val SatLinkShapes = Shapes(
+val DishProShapes = Shapes(
     small = RoundedCornerShape(10.dp),
     medium = RoundedCornerShape(16.dp),
     large = RoundedCornerShape(24.dp),
@@ -46,13 +43,13 @@ val SatLinkShapes = Shapes(
 )
 
 @Composable
-fun SatLinkTheme(
+fun DishProTheme(
     content: @Composable () -> Unit
 ) {
     MaterialTheme(
-        colorScheme = SatLinkDarkColorScheme,
-        typography = SatLinkTypography,
-        shapes = SatLinkShapes,
+        colorScheme = DishProDarkColorScheme,
+        typography = DishProTypography,
+        shapes = DishProShapes,
         content = content
     )
 }

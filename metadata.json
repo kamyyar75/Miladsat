@@ -1,6 +1,6 @@
 {
-  "name": "SatLink",
-  "description": "کنترل از راه دور رسیور، پخش زنده شبکه‌ها بدون قطع و وصلی و سیگنال‌متر دقیق تنظیم دیش",
+  "name": "DishPro",
+  "description": "کنترل کامل رسیورهای GX و ALi، پخش زنده شبکه‌ها، ریموت هوشمند و سیگنال‌متر دقیق دیش",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

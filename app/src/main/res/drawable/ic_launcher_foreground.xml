@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/img_launcher_fg"
+        android:drawable="@drawable/dishpro_launcher_fg_1796140942535"
         android:gravity="center" />
 </layer-list>

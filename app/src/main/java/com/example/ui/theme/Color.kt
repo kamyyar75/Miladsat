@@ -2,25 +2,26 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Tactical Midnight Navy Surface Hierarchy
-val MidnightCanvas = Color(0xFF080D14)
-val MidnightSurface = Color(0xFF0D1520)
-val MidnightCard = Color(0xFF131E2E)
-val MidnightCardElevated = Color(0xFF19273C)
-val MidnightBorder = Color(0xFF21344D)
+// Obsidian Broadcast Studio Surfaces
+val ObsidianCanvas = Color(0xFF060A10)
+val ObsidianSurface = Color(0xFF0C121B)
+val SlateCard = Color(0xFF121A27)
+val SlateCardElevated = Color(0xFF1A2538)
+val SlateBorder = Color(0xFF23324A)
 
-// High-Contrast Accents & Telemetry Signals
-val SignalCyan = Color(0xFF00E5FF)
-val SignalCyanDim = Color(0xFF0099B8)
-val SignalEmerald = Color(0xFF00E676)
-val SignalAmber = Color(0xFFFFB300)
-val SignalCrimson = Color(0xFFFF4D6A)
+// DishPro Broadcast Emerald & Amber Palette
+val BroadcastEmerald = Color(0xFF14F195)
+val BroadcastEmeraldDim = Color(0xFF0BA364)
+val BroadcastAmber = Color(0xFFFF9F1C)
+val TelemetrySky = Color(0xFF38BDF8)
+val AlertCoral = Color(0xFFFF4D6D)
+
 val RemoteRedKey = Color(0xFFE53935)
-val RemoteGreenKey = Color(0xFF43A047)
-val RemoteYellowKey = Color(0xFFFDD835)
-val RemoteBlueKey = Color(0xFF1E88E5)
+val RemoteGreenKey = Color(0xFF22C55E)
+val RemoteYellowKey = Color(0xFFFACC15)
+val RemoteBlueKey = Color(0xFF3B82F6)
 
 // Typography Colors
-val TextPrimary = Color(0xFFF2F6FC)
-val TextSecondary = Color(0xFF94A7C2)
-val TextMuted = Color(0xFF5D728F)
+val TextPrimary = Color(0xFFF4F7FB)
+val TextSecondary = Color(0xFF94A3B8)
+val TextMuted = Color(0xFF64748B)

@@ -247,4 +247,20 @@ class ExampleUnitTest {
             assertEquals(testJson, decoded?.text)
         }
     }
+
+    @Test
+    fun gmscreen_leading_whitespace_before_start_frame_and_radio_flag_decode_cleanly() {
+        val radioJson = """{"array":[{"ProgramId":"901","ProgramIndex":12,"ProgramName":"Radio Payam","TvState":"1"}]}"""
+        val packet = GmScreenProtocolClient.encodeFrame(radioJson, GmWireFraming.START_7_END_JSON)
+        val prefixedWithWhitespace = "\r\n   ".toByteArray(StandardCharsets.US_ASCII) + packet
+
+        val decoded = GmScreenProtocolClient.readFramedResponse(BufferedInputStream(ByteArrayInputStream(prefixedWithWhitespace)))
+        assertEquals(radioJson, decoded)
+
+        val channels = GmScreenProtocolClient.parseAnyChannelPayload(decoded, testProfile)
+        assertEquals(1, channels.size)
+        assertTrue(channels[0].isRadio)
+        assertEquals("Radio Payam", channels[0].name)
+    }
 }
+

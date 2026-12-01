@@ -21,7 +21,7 @@ val JetBrainsMonoFamily = FontFamily(
     Font(R.font.jetbrains_mono, FontWeight.Bold)
 )
 
-val SatLinkTypography = Typography(
+val DishProTypography = Typography(
     displayLarge = TextStyle(
         fontFamily = JetBrainsMonoFamily,
         fontWeight = FontWeight.Bold,
@@ -52,6 +52,12 @@ val SatLinkTypography = Typography(
         fontWeight = FontWeight.SemiBold,
         fontSize = 15.sp,
         lineHeight = 22.sp
+    ),
+    titleSmall = TextStyle(
+        fontFamily = VazirmatnFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 14.sp,
+        lineHeight = 20.sp
     ),
     bodyLarge = TextStyle(
         fontFamily = VazirmatnFamily,

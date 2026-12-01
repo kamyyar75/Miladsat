@@ -38,8 +38,8 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.SatelliteAlt
 import androidx.compose.material.icons.filled.Sensors
-import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -64,7 +64,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -83,16 +82,16 @@ import com.example.data.model.SatelliteInfo
 import com.example.data.model.SignalTelemetry
 import com.example.data.model.TransponderItem
 import com.example.hardware.CompassReading
+import com.example.ui.theme.AlertCoral
+import com.example.ui.theme.BroadcastAmber
+import com.example.ui.theme.BroadcastEmerald
 import com.example.ui.theme.JetBrainsMonoFamily
-import com.example.ui.theme.MidnightBorder
-import com.example.ui.theme.MidnightCanvas
-import com.example.ui.theme.MidnightCard
-import com.example.ui.theme.MidnightCardElevated
-import com.example.ui.theme.MidnightSurface
-import com.example.ui.theme.SignalAmber
-import com.example.ui.theme.SignalCrimson
-import com.example.ui.theme.SignalCyan
-import com.example.ui.theme.SignalEmerald
+import com.example.ui.theme.ObsidianCanvas
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.SlateBorder
+import com.example.ui.theme.SlateCard
+import com.example.ui.theme.SlateCardElevated
+import com.example.ui.theme.TelemetrySky
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
@@ -131,7 +130,6 @@ fun SignalMeterScreen(
 ) {
     val context = LocalContext.current
 
-    // Keep screen awake & start live receiver signal polling while on Signal Meter
     DisposableEffect(Unit) {
         val window = (context as? Activity)?.window
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -147,11 +145,11 @@ fun SignalMeterScreen(
 
     val qualityColor by animateColorAsState(
         targetValue = when {
-            telemetry.qualityPercent >= 65 -> SignalEmerald
-            telemetry.qualityPercent >= 35 -> SignalAmber
-            else -> SignalCrimson
+            telemetry.qualityPercent >= 65 -> BroadcastEmerald
+            telemetry.qualityPercent >= 35 -> BroadcastAmber
+            else -> AlertCoral
         },
-        label = "quality_color"
+        label = "dishpro_quality_color"
     )
 
     Column(
@@ -161,7 +159,7 @@ fun SignalMeterScreen(
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Control Strip: Lock Status + Beeper + Rooftop High-Contrast Toggle
+        // Lock Status Pill + Beeper + Sun Mode
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -170,10 +168,10 @@ fun SignalMeterScreen(
             Surface(
                 modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(14.dp),
-                color = if (telemetry.isLocked) SignalEmerald.copy(alpha = 0.16f) else MidnightCard,
+                color = if (telemetry.isLocked) BroadcastEmerald.copy(alpha = 0.16f) else SlateCard,
                 border = BorderStroke(
                     1.dp,
-                    if (telemetry.isLocked) SignalEmerald else MidnightBorder
+                    if (telemetry.isLocked) BroadcastEmerald else SlateBorder
                 )
             ) {
                 Row(
@@ -184,7 +182,7 @@ fun SignalMeterScreen(
                     Icon(
                         imageVector = if (telemetry.isLocked) Icons.Default.CheckCircle else Icons.Default.Sensors,
                         contentDescription = null,
-                        tint = if (telemetry.isLocked) SignalEmerald else TextMuted,
+                        tint = if (telemetry.isLocked) BroadcastEmerald else TextMuted,
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
@@ -194,21 +192,20 @@ fun SignalMeterScreen(
                             else -> "NO LOCK • در جستجوی سیگنال"
                         },
                         style = MaterialTheme.typography.labelLarge,
-                        color = if (telemetry.isLocked) SignalEmerald else TextSecondary,
+                        color = if (telemetry.isLocked) BroadcastEmerald else TextSecondary,
                         fontWeight = FontWeight.Bold
                     )
                 }
             }
 
-            // Beeper Toggle
             Surface(
                 modifier = Modifier
                     .height(44.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .clickable { onToggleBeeper(!beeperEnabled) }
                     .testTag("signal_beeper_toggle"),
-                color = if (beeperEnabled) SignalCyan.copy(alpha = 0.2f) else MidnightCard,
-                border = BorderStroke(1.dp, if (beeperEnabled) SignalCyan else MidnightBorder)
+                color = if (beeperEnabled) BroadcastEmerald.copy(alpha = 0.2f) else SlateCard,
+                border = BorderStroke(1.dp, if (beeperEnabled) BroadcastEmerald else SlateBorder)
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp),
@@ -218,32 +215,31 @@ fun SignalMeterScreen(
                     Icon(
                         imageVector = if (beeperEnabled) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
                         contentDescription = "بوق تنظیم دیش",
-                        tint = if (beeperEnabled) SignalCyan else TextSecondary,
+                        tint = if (beeperEnabled) BroadcastEmerald else TextSecondary,
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
                         text = "بوق",
                         style = MaterialTheme.typography.labelLarge,
-                        color = if (beeperEnabled) SignalCyan else TextSecondary
+                        color = if (beeperEnabled) BroadcastEmerald else TextSecondary
                     )
                 }
             }
 
-            // Rooftop High-Contrast Toggle
             Surface(
                 modifier = Modifier
                     .size(44.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .clickable { onToggleRooftopMode(!rooftopMode) }
                     .testTag("rooftop_mode_toggle"),
-                color = if (rooftopMode) SignalAmber.copy(alpha = 0.22f) else MidnightCard,
-                border = BorderStroke(1.dp, if (rooftopMode) SignalAmber else MidnightBorder)
+                color = if (rooftopMode) BroadcastAmber.copy(alpha = 0.22f) else SlateCard,
+                border = BorderStroke(1.dp, if (rooftopMode) BroadcastAmber else SlateBorder)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.Default.WbSunny,
                         contentDescription = "حالت آفتاب پشت‌بام",
-                        tint = if (rooftopMode) SignalAmber else TextSecondary
+                        tint = if (rooftopMode) BroadcastAmber else TextSecondary
                     )
                 }
             }
@@ -255,8 +251,8 @@ fun SignalMeterScreen(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
                     .clickable { onOpenQuickConnect() },
-                color = MidnightCard,
-                border = BorderStroke(1.dp, SignalCyan.copy(alpha = 0.45f))
+                color = SlateCard,
+                border = BorderStroke(1.dp, BroadcastEmerald.copy(alpha = 0.45f))
             ) {
                 Row(
                     modifier = Modifier.padding(14.dp),
@@ -270,7 +266,7 @@ fun SignalMeterScreen(
                             color = TextPrimary
                         )
                         Text(
-                            text = "قطب‌نما و محاسبه زاویه دیش در پایین بدون اتصال نیز فعال است.",
+                            text = "قطب‌نما و محاسبه‌گر زوایای دیش بدون اتصال نیز فعال است.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextSecondary
                         )
@@ -279,8 +275,8 @@ fun SignalMeterScreen(
                     Button(
                         onClick = onOpenQuickConnect,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = SignalCyan,
-                            contentColor = MidnightCanvas
+                            containerColor = BroadcastEmerald,
+                            contentColor = ObsidianCanvas
                         )
                     ) {
                         Text("اتصال", fontWeight = FontWeight.Bold)
@@ -289,23 +285,25 @@ fun SignalMeterScreen(
             }
         } else if (signalErrorFa != null) {
             Surface(
-                color = SignalAmber.copy(alpha = 0.14f),
+                color = BroadcastAmber.copy(alpha = 0.14f),
                 shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, SignalAmber.copy(alpha = 0.4f))
+                border = BorderStroke(1.dp, BroadcastAmber.copy(alpha = 0.45f))
             ) {
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Default.WarningAmber, contentDescription = null, tint = SignalAmber)
+                        Icon(Icons.Default.WarningAmber, contentDescription = null, tint = BroadcastAmber)
                         Text(
                             text = signalErrorFa,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = SignalAmber,
+                            color = BroadcastAmber,
                             modifier = Modifier.weight(1f)
                         )
                         TextButton(
@@ -314,7 +312,7 @@ fun SignalMeterScreen(
                         ) {
                             Text(
                                 text = if (isRunningDiagnostics) "در حال تست…" else "تست پاسخ",
-                                color = SignalCyan,
+                                color = TelemetrySky,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -331,7 +329,6 @@ fun SignalMeterScreen(
             }
         }
 
-        // Main Signal Gauges (Standard vs Rooftop High-Visibility Mode)
         if (rooftopMode) {
             RooftopLargeReadout(telemetry = telemetry, qualityColor = qualityColor)
         } else {
@@ -343,7 +340,7 @@ fun SignalMeterScreen(
                     titleFa = "قدرت سیگنال",
                     subtitleMono = "${telemetry.agcDbm} dBm",
                     percent = telemetry.strengthPercent,
-                    accentColor = SignalCyan,
+                    accentColor = TelemetrySky,
                     modifier = Modifier
                         .weight(1f)
                         .testTag("signal_strength_gauge")
@@ -360,13 +357,12 @@ fun SignalMeterScreen(
             }
         }
 
-        // Active Receiver Channel/TP Metadata Pill
         if (telemetry.activeChannelName.isNotBlank() || telemetry.activeTransponder.isNotBlank()) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                color = MidnightCard,
+                color = SlateCard,
                 shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, MidnightBorder)
+                border = BorderStroke(1.dp, SlateBorder)
             ) {
                 Row(
                     modifier = Modifier
@@ -386,18 +382,18 @@ fun SignalMeterScreen(
                             .joinToString(" • "),
                         fontFamily = JetBrainsMonoFamily,
                         style = MaterialTheme.typography.labelMedium,
-                        color = SignalCyan
+                        color = BroadcastEmerald
                     )
                 }
             }
         }
 
-        // Real-Time Signal History Waveform Chart
+        // Real-Time Signal Waveform
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            color = MidnightCard,
+            color = SlateCard,
             shape = RoundedCornerShape(18.dp),
-            border = BorderStroke(1.dp, MidnightBorder)
+            border = BorderStroke(1.dp, SlateBorder)
         ) {
             Column(modifier = Modifier.padding(14.dp)) {
                 Row(
@@ -411,8 +407,8 @@ fun SignalMeterScreen(
                         color = TextPrimary
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        LegendDot("قدرت", SignalCyan)
-                        LegendDot("کیفیت", SignalEmerald)
+                        LegendDot("قدرت", TelemetrySky)
+                        LegendDot("کیفیت", BroadcastEmerald)
                     }
                 }
                 Spacer(Modifier.height(10.dp))
@@ -428,9 +424,9 @@ fun SignalMeterScreen(
         // Satellite & Transponder Tuner Card
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            color = MidnightCard,
+            color = SlateCard,
             shape = RoundedCornerShape(18.dp),
-            border = BorderStroke(1.dp, MidnightBorder)
+            border = BorderStroke(1.dp, SlateBorder)
         ) {
             Column(
                 modifier = Modifier.padding(14.dp),
@@ -445,21 +441,20 @@ fun SignalMeterScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Default.SatelliteAlt, contentDescription = null, tint = SignalCyan)
-                        Text("انتخاب ماهواره و فرکانس مرجع", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                        Icon(Icons.Default.SatelliteAlt, contentDescription = null, tint = BroadcastEmerald)
+                        Text("ماهواره و فرکانس مرجع", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                     }
                     OutlinedButton(
                         onClick = { showAddTpDialog = true },
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        border = BorderStroke(1.dp, SignalCyan.copy(alpha = 0.5f))
+                        border = BorderStroke(1.dp, BroadcastEmerald.copy(alpha = 0.55f))
                     ) {
-                        Icon(Icons.Default.Add, contentDescription = null, tint = SignalCyan, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Default.Add, contentDescription = null, tint = BroadcastEmerald, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("فرکانس جدید", color = SignalCyan, style = MaterialTheme.typography.labelLarge)
+                        Text("فرکانس جدید", color = BroadcastEmerald, style = MaterialTheme.typography.labelLarge)
                     }
                 }
 
-                // Satellite Selector Chips
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(SatelliteCatalog.satellites) { sat ->
                         FilterChip(
@@ -467,14 +462,13 @@ fun SignalMeterScreen(
                             onClick = { onSelectSatellite(sat.id) },
                             label = { Text(sat.nameFa) },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = SignalCyan.copy(alpha = 0.2f),
-                                selectedLabelColor = SignalCyan
+                                selectedContainerColor = BroadcastEmerald.copy(alpha = 0.2f),
+                                selectedLabelColor = BroadcastEmerald
                             )
                         )
                     }
                 }
 
-                // Transponder Cards
                 transponders.forEach { tp ->
                     val isSel = selectedTp?.formatted == tp.formatted
                     Surface(
@@ -482,8 +476,8 @@ fun SignalMeterScreen(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
                             .clickable { selectedTp = tp },
-                        color = if (isSel) MidnightCardElevated else MidnightSurface,
-                        border = BorderStroke(1.dp, if (isSel) SignalCyan else MidnightBorder)
+                        color = if (isSel) SlateCardElevated else ObsidianSurface,
+                        border = BorderStroke(1.dp, if (isSel) BroadcastEmerald else SlateBorder)
                     ) {
                         Row(
                             modifier = Modifier
@@ -497,7 +491,7 @@ fun SignalMeterScreen(
                                     text = "${tp.formatted} • FEC ${tp.fec}",
                                     fontFamily = JetBrainsMonoFamily,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (isSel) SignalCyan else TextPrimary
+                                    color = if (isSel) BroadcastEmerald else TextPrimary
                                 )
                                 if (tp.noteFa.isNotBlank()) {
                                     Text(
@@ -510,7 +504,7 @@ fun SignalMeterScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 if (tp.isCustom) {
                                     IconButton(onClick = { onDeleteCustomTransponder(tp) }) {
-                                        Icon(Icons.Default.Delete, contentDescription = "حذف فرکانس", tint = SignalCrimson)
+                                        Icon(Icons.Default.Delete, contentDescription = "حذف فرکانس", tint = AlertCoral)
                                     }
                                 }
                                 Button(
@@ -520,8 +514,8 @@ fun SignalMeterScreen(
                                     },
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = SignalCyan,
-                                        contentColor = MidnightCanvas
+                                        containerColor = BroadcastEmerald,
+                                        contentColor = ObsidianCanvas
                                     )
                                 ) {
                                     Text("ارسال", fontWeight = FontWeight.Bold)
@@ -533,12 +527,12 @@ fun SignalMeterScreen(
             }
         }
 
-        // Dish Alignment Compass & Angle Calculator (Real Android Sensors)
+        // Dish Compass & Angle Calculator
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            color = MidnightCard,
+            color = SlateCard,
             shape = RoundedCornerShape(18.dp),
-            border = BorderStroke(1.dp, MidnightBorder)
+            border = BorderStroke(1.dp, SlateBorder)
         ) {
             Column(
                 modifier = Modifier.padding(14.dp),
@@ -548,7 +542,7 @@ fun SignalMeterScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Default.Explore, contentDescription = null, tint = SignalEmerald)
+                    Icon(Icons.Default.Explore, contentDescription = null, tint = BroadcastAmber)
                     Text(
                         text = "قطب‌نما و زوایای تنظیم دیش (${selectedSatellite.nameFa})",
                         style = MaterialTheme.typography.titleMedium,
@@ -556,7 +550,6 @@ fun SignalMeterScreen(
                     )
                 }
 
-                // City selector
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(SatelliteCatalog.cities) { city ->
                         FilterChip(
@@ -564,8 +557,8 @@ fun SignalMeterScreen(
                             onClick = { onSelectCity(city.nameFa) },
                             label = { Text(city.nameFa) },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = SignalEmerald.copy(alpha = 0.2f),
-                                selectedLabelColor = SignalEmerald
+                                selectedContainerColor = BroadcastAmber.copy(alpha = 0.2f),
+                                selectedLabelColor = BroadcastAmber
                             )
                         )
                     }
@@ -576,7 +569,6 @@ fun SignalMeterScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Live Compass Dial
                     DishCompassDial(
                         phoneAzimuthDeg = compassReading.azimuthDeg,
                         targetAzimuthDeg = targetAngles.azimuthTrueDeg.toFloat(),
@@ -590,17 +582,17 @@ fun SignalMeterScreen(
                         AngleStatRow(
                             label = "سمت هدف (Azimuth)",
                             value = String.format(Locale.US, "%.1f°", targetAngles.azimuthTrueDeg),
-                            color = SignalCyan
+                            color = TelemetrySky
                         )
                         AngleStatRow(
                             label = "ارتفاع (Elevation)",
                             value = String.format(Locale.US, "%.1f°", targetAngles.elevationDeg),
-                            color = SignalEmerald
+                            color = BroadcastEmerald
                         )
                         AngleStatRow(
                             label = "ساعت ال‌ان‌بی (Skew)",
                             value = String.format(Locale.US, "%+.1f°", targetAngles.lnbSkewDeg),
-                            color = SignalAmber
+                            color = BroadcastAmber
                         )
                         AngleStatRow(
                             label = if (compassReading.hasSensors) "زاویه فعلی گوشی" else "سنسور قطب‌نما موجود نیست",
@@ -638,14 +630,14 @@ private fun SignalArcGaugeCard(
     val animatedSweep by animateFloatAsState(
         targetValue = (percent.coerceIn(0, 100) / 100f) * 240f,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "arc_sweep"
+        label = "dishpro_arc_sweep"
     )
 
     Surface(
         modifier = modifier,
-        color = MidnightCard,
+        color = SlateCard,
         shape = RoundedCornerShape(20.dp),
-        border = BorderStroke(1.dp, MidnightBorder)
+        border = BorderStroke(1.dp, SlateBorder)
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
@@ -667,9 +659,8 @@ private fun SignalArcGaugeCard(
                     val arcSize = Size(size.width - strokeWidth, size.height - strokeWidth)
                     val topLeft = Offset(pad, pad)
 
-                    // Background track
                     drawArc(
-                        color = MidnightSurface,
+                        color = ObsidianSurface,
                         startAngle = 150f,
                         sweepAngle = 240f,
                         useCenter = false,
@@ -678,7 +669,6 @@ private fun SignalArcGaugeCard(
                         style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
                     )
 
-                    // Active signal arc
                     if (animatedSweep > 0.5f) {
                         drawArc(
                             color = accentColor,
@@ -720,7 +710,7 @@ private fun RooftopLargeReadout(
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            color = MidnightCardElevated,
+            color = SlateCardElevated,
             shape = RoundedCornerShape(20.dp),
             border = BorderStroke(2.dp, qualityColor)
         ) {
@@ -752,9 +742,9 @@ private fun RooftopLargeReadout(
 
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            color = MidnightCard,
+            color = SlateCard,
             shape = RoundedCornerShape(20.dp),
-            border = BorderStroke(2.dp, SignalCyan)
+            border = BorderStroke(2.dp, TelemetrySky)
         ) {
             Row(
                 modifier = Modifier
@@ -769,7 +759,7 @@ private fun RooftopLargeReadout(
                         text = "${telemetry.agcDbm} dBm",
                         fontFamily = JetBrainsMonoFamily,
                         style = MaterialTheme.typography.titleMedium,
-                        color = SignalCyan
+                        color = TelemetrySky
                     )
                 }
                 Text(
@@ -777,7 +767,7 @@ private fun RooftopLargeReadout(
                     fontFamily = JetBrainsMonoFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = 48.sp,
-                    color = SignalCyan
+                    color = TelemetrySky
                 )
             }
         }
@@ -792,13 +782,12 @@ private fun SignalWaveformChart(
     Canvas(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(MidnightSurface)
+            .background(ObsidianSurface)
     ) {
-        // Horizontal grid lines (25%, 50%, 75%)
         listOf(0.25f, 0.5f, 0.75f).forEach { frac ->
             val y = size.height * (1f - frac)
             drawLine(
-                color = MidnightBorder,
+                color = SlateBorder,
                 start = Offset(0f, y),
                 end = Offset(size.width, y),
                 strokeWidth = 1.dp.toPx()
@@ -830,12 +819,12 @@ private fun SignalWaveformChart(
 
         drawPath(
             path = strengthPath,
-            color = SignalCyan,
+            color = TelemetrySky,
             style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
         )
         drawPath(
             path = qualityPath,
-            color = SignalEmerald,
+            color = BroadcastEmerald,
             style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
         )
     }
@@ -858,32 +847,31 @@ private fun DishCompassDial(
             val center = Offset(size.width / 2f, size.height / 2f)
 
             drawCircle(
-                color = MidnightSurface,
+                color = ObsidianSurface,
                 radius = radius,
                 center = center
             )
             drawCircle(
-                color = if (isAligned) SignalEmerald else MidnightBorder,
+                color = if (isAligned) BroadcastEmerald else SlateBorder,
                 radius = radius,
                 center = center,
                 style = Stroke(width = 2.dp.toPx())
             )
 
-            // Target satellite marker relative to phone heading
             val relRad = Math.toRadians((diff - 90f).toDouble())
             val satPos = Offset(
                 center.x + (radius - 10.dp.toPx()) * cos(relRad).toFloat(),
                 center.y + (radius - 10.dp.toPx()) * sin(relRad).toFloat()
             )
             drawLine(
-                color = if (isAligned) SignalEmerald else SignalCyan,
+                color = if (isAligned) BroadcastEmerald else TelemetrySky,
                 start = center,
                 end = satPos,
                 strokeWidth = 3.dp.toPx(),
                 cap = StrokeCap.Round
             )
             drawCircle(
-                color = if (isAligned) SignalEmerald else SignalCyan,
+                color = if (isAligned) BroadcastEmerald else TelemetrySky,
                 radius = 7.dp.toPx(),
                 center = satPos
             )
@@ -942,7 +930,7 @@ private fun AddCustomTransponderDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = MidnightCard,
+        containerColor = SlateCard,
         title = { Text("افزودن فرکانس به $satelliteName", color = TextPrimary) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -991,8 +979,8 @@ private fun AddCustomTransponderDialog(
                     onSave(f, pol, sr, note)
                 },
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = SignalCyan,
-                    contentColor = MidnightCanvas
+                    containerColor = BroadcastEmerald,
+                    contentColor = ObsidianCanvas
                 )
             ) {
                 Text("ذخیره", fontWeight = FontWeight.Bold)

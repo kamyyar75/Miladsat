@@ -11,13 +11,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import org.xmlpull.v1.XmlPullParser
-import org.xmlpull.v1.XmlPullParserFactory
 import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
-import java.io.StringReader
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketTimeoutException
@@ -218,6 +215,16 @@ class GmScreenProtocolClient(
 
         internal fun readFramedPacket(input: BufferedInputStream, depth: Int = 0): GmDecodedPacket? {
             if (depth > 4) return null
+            // Skip leading ASCII whitespace (\r, \n, space, tab) cleanly without touching binary 0x00 or 0x5B
+            for (skip in 0 until 16) {
+                input.mark(1)
+                val b = runCatching { input.read() }.getOrDefault(-1)
+                if (b < 0) return null
+                if (b != ' '.code && b != '\r'.code && b != '\n'.code && b != '\t'.code) {
+                    input.reset()
+                    break
+                }
+            }
             val first4 = readExactBytesOrLess(input, 4)
             if (first4.isEmpty()) return null
             val magic4 = String(first4, StandardCharsets.US_ASCII)
@@ -818,115 +825,156 @@ class GmScreenProtocolClient(
         }
 
         /**
-         * Arbitrary-depth XML channel parser supporting <array>, <Program>, <channel>,
+         * Pure-Kotlin arbitrary-depth XML channel parser supporting <array>, <Program>, <channel>,
          * <item>, <row>, <ProgramInfo>, <ChannelInfo>, <parm>, etc., via element stack.
+         * Tolerates unescaped characters in channel names and runs identically on JVM and Android.
          */
         private fun parseXmlChannelList(xml: String, profile: ReceiverProfile): List<ChannelItem> {
             val items = mutableListOf<ChannelItem>()
             val ignoredRootTags = setOf("command", "response", "programlist", "channellist", "message")
             val stack = mutableListOf<Pair<String, MutableMap<String, String>>>()
 
-            runCatching {
-                val factory = XmlPullParserFactory.newInstance()
-                val parser = factory.newPullParser()
-                parser.setInput(StringReader(xml))
-                var event = parser.eventType
+            fun unescapeXml(raw: String): String {
+                if (!raw.contains('&')) return raw
+                return raw
+                    .replace("&amp;", "&")
+                    .replace("&lt;", "<")
+                    .replace("&gt;", ">")
+                    .replace("&quot;", "\"")
+                    .replace("&apos;", "'")
+            }
 
-                while (event != XmlPullParser.END_DOCUMENT) {
-                    when (event) {
-                        XmlPullParser.START_TAG -> {
-                            val tag = parser.name.orEmpty().lowercase()
-                            val fields = mutableMapOf<String, String>()
-                            for (a in 0 until parser.attributeCount) {
-                                val attrName = parser.getAttributeName(a).orEmpty().lowercase()
-                                val attrVal = parser.getAttributeValue(a).orEmpty().trim()
-                                if (attrName.isNotEmpty() && attrVal.isNotEmpty()) {
-                                    fields[attrName] = attrVal
-                                }
-                            }
-                            stack.add(tag to fields)
-                        }
-                        XmlPullParser.TEXT -> {
-                            val text = parser.text.orEmpty().trim()
-                            if (text.isNotEmpty() && stack.isNotEmpty()) {
-                                val (_, topFields) = stack.last()
-                                topFields["_text"] = (topFields["_text"].orEmpty() + text).trim()
-                            }
-                        }
-                        XmlPullParser.END_TAG -> {
-                            val popped = if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) else null
-                            if (popped != null) {
-                                val (tag, fields) = popped
-                                val ownText = fields["_text"].orEmpty().trim()
-                                val hasChildFields = fields.keys.any { it != "_text" }
-                                // Leaf element with text updates its parent record map
-                                if (ownText.isNotEmpty() && !hasChildFields && stack.isNotEmpty()) {
-                                    stack.last().second[tag] = ownText
-                                } else if (tag !in ignoredRootTags) {
-                                    val name = fields["programname"]
-                                        ?: fields["progname"]
-                                        ?: fields["servicename"]
-                                        ?: fields["channelname"]
-                                        ?: fields["chname"]
-                                        ?: fields["program_name"]
-                                        ?: fields["service_name"]
-                                        ?: fields["title"]
-                                        ?: fields["name"]
-                                        ?: ""
-                                    if (name.isNotBlank()) {
-                                        val num = (fields["programindex"]
-                                            ?: fields["progindex"]
-                                            ?: fields["serviceindex"]
-                                            ?: fields["channelindex"]
-                                            ?: fields["channelnumber"]
-                                            ?: fields["number"]
-                                            ?: fields["lcn"]
-                                            ?: fields["index"])?.toIntOrNull()
-                                            ?: (items.size + 1)
-                                        val id = (fields["programid"]
-                                            ?: fields["progid"]
-                                            ?: fields["serviceid"]
-                                            ?: fields["channelid"]
-                                            ?: fields["chid"]
-                                            ?: fields["sid"]
-                                            ?: fields["id"])
-                                            ?.ifBlank { num.toString() }
-                                            ?: num.toString()
-                                        val url = (fields["streamurl"]
-                                            ?: fields["playurl"]
-                                            ?: fields["url"])
-                                            ?.ifBlank { "http://${profile.ipAddress}:8085/player.$id" }
-                                            ?: "http://${profile.ipAddress}:8085/player.$id"
-                                        val sat = fields["satellitename"] ?: fields["satname"] ?: fields["sat"] ?: ""
-                                        val tp = fields["transponder"] ?: fields["tpinfo"] ?: fields["tp"] ?: ""
-                                        val hdFlag = (fields["ishd"] ?: fields["hd"]).let {
-                                            it == "1" || it.equals("true", true)
-                                        }
-                                        val scramFlag = (fields["scramble"] ?: fields["isscrambled"] ?: fields["crypt"]).let {
-                                            it == "1" || it.equals("true", true)
-                                        }
-                                        val radioFlag = (fields["tvstate"] ?: fields["tvtype"] ?: fields["isradio"]).let {
-                                            it == "1" || it.equals("radio", true)
-                                        }
-                                        items.add(
-                                            ChannelItem(
-                                                id = id,
-                                                number = num,
-                                                name = name,
-                                                satellite = sat,
-                                                transponder = tp,
-                                                streamUrl = url,
-                                                isHd = hdFlag || name.contains("HD", true) || name.contains("4K", true),
-                                                isScrambled = scramFlag,
-                                                isRadio = radioFlag
-                                            )
-                                        )
-                                    }
-                                }
-                            }
+            fun parseAttributes(attrText: String, target: MutableMap<String, String>) {
+                val regex = Regex("""([A-Za-z0-9_:-]+)\s*=\s*(['"])(.*?)\2""")
+                regex.findAll(attrText).forEach { m ->
+                    val k = m.groupValues[1].lowercase()
+                    val v = unescapeXml(m.groupValues[3]).trim()
+                    if (k.isNotEmpty() && v.isNotEmpty()) {
+                        target[k] = v
+                    }
+                }
+            }
+
+            fun emitIfRecord(tag: String, fields: Map<String, String>) {
+                if (tag in ignoredRootTags) return
+                val name = fields["programname"]
+                    ?: fields["progname"]
+                    ?: fields["servicename"]
+                    ?: fields["channelname"]
+                    ?: fields["chname"]
+                    ?: fields["program_name"]
+                    ?: fields["service_name"]
+                    ?: fields["title"]
+                    ?: fields["name"]
+                    ?: ""
+                if (name.isBlank()) return
+                val num = (fields["programindex"]
+                    ?: fields["progindex"]
+                    ?: fields["serviceindex"]
+                    ?: fields["channelindex"]
+                    ?: fields["channelnumber"]
+                    ?: fields["number"]
+                    ?: fields["lcn"]
+                    ?: fields["index"])?.toIntOrNull()
+                    ?: (items.size + 1)
+                val id = (fields["programid"]
+                    ?: fields["progid"]
+                    ?: fields["serviceid"]
+                    ?: fields["channelid"]
+                    ?: fields["chid"]
+                    ?: fields["sid"]
+                    ?: fields["id"])
+                    ?.ifBlank { num.toString() }
+                    ?: num.toString()
+                val url = (fields["streamurl"]
+                    ?: fields["playurl"]
+                    ?: fields["url"])
+                    ?.ifBlank { "http://${profile.ipAddress}:8085/player.$id" }
+                    ?: "http://${profile.ipAddress}:8085/player.$id"
+                val sat = fields["satellitename"] ?: fields["satname"] ?: fields["sat"] ?: ""
+                val tp = fields["transponder"] ?: fields["tpinfo"] ?: fields["tp"] ?: ""
+                val hdFlag = (fields["ishd"] ?: fields["hd"]).let {
+                    it == "1" || it.equals("true", true)
+                }
+                val scramFlag = (fields["scramble"] ?: fields["isscrambled"] ?: fields["crypt"]).let {
+                    it == "1" || it.equals("true", true)
+                }
+                val radioFlag = (fields["tvstate"] ?: fields["tvtype"] ?: fields["isradio"]).let {
+                    it == "1" || it.equals("radio", true)
+                }
+                items.add(
+                    ChannelItem(
+                        id = id,
+                        number = num,
+                        name = name,
+                        satellite = sat,
+                        transponder = tp,
+                        streamUrl = url,
+                        isHd = hdFlag || name.contains("HD", true) || name.contains("4K", true),
+                        isScrambled = scramFlag,
+                        isRadio = radioFlag
+                    )
+                )
+            }
+
+            var idx = 0
+            val len = xml.length
+            while (idx < len) {
+                val lt = xml.indexOf('<', idx)
+                if (lt < 0) break
+
+                if (lt > idx && stack.isNotEmpty()) {
+                    val text = unescapeXml(xml.substring(idx, lt)).trim()
+                    if (text.isNotEmpty()) {
+                        val topFields = stack.last().second
+                        topFields["_text"] = (topFields["_text"].orEmpty() + text).trim()
+                    }
+                }
+
+                if (xml.startsWith("<!--", lt)) {
+                    val endComment = xml.indexOf("-->", lt + 4)
+                    idx = if (endComment >= 0) endComment + 3 else len
+                    continue
+                }
+                if (xml.startsWith("<?", lt) || xml.startsWith("<!", lt)) {
+                    val endDecl = xml.indexOf('>', lt + 2)
+                    idx = if (endDecl >= 0) endDecl + 1 else len
+                    continue
+                }
+
+                val gt = xml.indexOf('>', lt + 1)
+                if (gt < 0) break
+                val rawTag = xml.substring(lt + 1, gt).trim()
+                idx = gt + 1
+                if (rawTag.isEmpty()) continue
+
+                if (rawTag.startsWith("/")) {
+                    val popped = if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) else null
+                    if (popped != null) {
+                        val (tag, fields) = popped
+                        val ownText = fields["_text"].orEmpty().trim()
+                        val hasChildFields = fields.keys.any { it != "_text" }
+                        if (ownText.isNotEmpty() && !hasChildFields && stack.isNotEmpty()) {
+                            stack.last().second[tag] = ownText
+                        } else {
+                            emitIfRecord(tag, fields)
                         }
                     }
-                    event = parser.next()
+                } else {
+                    val selfClosing = rawTag.endsWith("/")
+                    val tagBody = if (selfClosing) rawTag.dropLast(1).trim() else rawTag
+                    val spaceIdx = tagBody.indexOfFirst { it.isWhitespace() }
+                    val tagName = (if (spaceIdx >= 0) tagBody.substring(0, spaceIdx) else tagBody).lowercase()
+                    val attrPart = if (spaceIdx >= 0) tagBody.substring(spaceIdx + 1) else ""
+                    val fields = mutableMapOf<String, String>()
+                    if (attrPart.isNotBlank()) {
+                        parseAttributes(attrPart, fields)
+                    }
+                    if (selfClosing) {
+                        emitIfRecord(tagName, fields)
+                    } else {
+                        stack.add(tagName to fields)
+                    }
                 }
             }
             return items
@@ -1033,6 +1081,7 @@ class GmScreenProtocolClient(
         JSON_ARRAY_0_99(100, "json_array_0_99"),
         JSON_BARE_0(100, "json_bare_0"),
         XML_TAGS_0_99(100, "xml_tags_0_99"),
+        XML_RAW_TAGS_0_99(100, "xml_raw_tags_0_99"),
         XML_TAGS_1_100(100, "xml_tags_1_100"),
         XML_TV0_0_29(30, "xml_tv0_0_29"),
         XML_ATTR_0_99(100, "xml_attr_0_99"),
@@ -1049,6 +1098,7 @@ class GmScreenProtocolClient(
                 JSON_ARRAY_0_99 -> """{"request":"0","array":[{"FromIndex":"$from","ToIndex":"$to"}]}"""
                 JSON_BARE_0 -> """{"request":"0"}"""
                 XML_TAGS_0_99 -> "<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><Command request=\"0\"><FromIndex>$from</FromIndex><ToIndex>$to</ToIndex></Command>"
+                XML_RAW_TAGS_0_99 -> """<Command request="0"><FromIndex>$from</FromIndex><ToIndex>$to</ToIndex></Command>"""
                 XML_TAGS_1_100 -> "<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><Command request=\"0\"><FromIndex>$from1</FromIndex><ToIndex>$to1</ToIndex></Command>"
                 XML_TV0_0_29 -> "<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><Command request=\"0\"><TvState>0</TvState><FromIndex>$from</FromIndex><ToIndex>$to</ToIndex></Command>"
                 XML_ATTR_0_99 -> """<Command request="0" FromIndex="$from" ToIndex="$to" />"""
@@ -1061,6 +1111,7 @@ class GmScreenProtocolClient(
     private var activeSession: PersistentSession? = null
     private val detectedFramingByEndpoint = ConcurrentHashMap<String, GmWireFraming>()
     private val confirmedDataFramingEndpoints = ConcurrentHashMap.newKeySet<String>()
+    private val loginRequiredEndpoints = ConcurrentHashMap.newKeySet<String>()
     private val detectedLoginFramingByEndpoint = ConcurrentHashMap<String, Pair<GmWireFraming, String>>()
     private val detectedSignalCmdByEndpoint = ConcurrentHashMap<String, Int>()
     private val detectedCurrentChCmdByEndpoint = ConcurrentHashMap<String, Int>()
@@ -1101,6 +1152,8 @@ class GmScreenProtocolClient(
                     activeSession = null
                     val key = endpointKey(profile)
                     confirmedDataFramingEndpoints.remove(key)
+                    loginRequiredEndpoints.remove(key)
+                    detectedLoginFramingByEndpoint.remove(key)
 
                     var session = openFreshSessionLocked(
                         ip = profile.ipAddress,
@@ -1123,8 +1176,8 @@ class GmScreenProtocolClient(
                         Triple(GmWireFraming.START_7_END_XML, """<Command request="998" />""", false),
                         Triple(GmWireFraming.START_7_END_ZLIB_XML, buildCommandXml(998), true),
                         Triple(GmWireFraming.START_7_END_ZLIB_XML, """<Command request="998" />""", true),
-                        Triple(GmWireFraming.START_7_END_JSON, """{"request":"998","data":"SatLink","uuid":"SatLinkAndroid"}""", false),
-                        Triple(GmWireFraming.START_7_END_ZLIB_JSON, """{"request":"998","data":"SatLink","uuid":"SatLinkAndroid"}""", true),
+                        Triple(GmWireFraming.START_7_END_JSON, """{"request":"998","data":"DishPro","uuid":"DishProAndroid"}""", false),
+                        Triple(GmWireFraming.START_7_END_ZLIB_JSON, """{"request":"998","data":"DishPro","uuid":"DishProAndroid"}""", true),
                         Triple(GmWireFraming.GCDH_16_LE_ZLIB_XML, """<Command request="998" />""", true),
                         Triple(GmWireFraming.GCDH_16_LE_ZLIB_JSON, """{"request":"998"}""", true),
                         Triple(GmWireFraming.START_4_XML, """<Command request="998" />""", false)
@@ -1141,6 +1194,7 @@ class GmScreenProtocolClient(
                         if (pkt != null && (pkt.text.isNotBlank() || pkt.isXor5BLoginBlock || (pkt.msgType == 998 && pkt.status == 0))) {
                             loginSucceeded = true
                             loginUsedZlib = usedZlib
+                            loginRequiredEndpoints.add(key)
                             detectedLoginFramingByEndpoint[key] = loginFraming to loginPayload
                             if (pkt.text.isNotBlank()) {
                                 loginModel = extractModelNameStatic(pkt.text) ?: loginModel
@@ -1150,7 +1204,6 @@ class GmScreenProtocolClient(
                             }
                             break
                         } else {
-                            // Reset socket cleanly when a login framing attempt gets no valid reply
                             session.closeQuietly()
                             activeSession = null
                         }
@@ -1778,13 +1831,27 @@ class GmScreenProtocolClient(
 
     override suspend fun resolveStreamUrl(profile: ReceiverProfile, channel: ChannelItem?): Result<String> =
         withContext(Dispatchers.IO) {
+            runCatching {
+                resolveStreamCandidates(profile, channel).firstOrNull()
+                    ?: "http://${profile.ipAddress}:8085/player.${channel?.id?.ifBlank { "1" } ?: "1"}"
+            }
+        }
+
+    override suspend fun resolveStreamCandidates(profile: ReceiverProfile, channel: ChannelItem?): List<String> =
+        withContext(Dispatchers.IO) {
             sessionMutex.withLock {
-                runCatching {
-                    if (profile.streamUrlOverride.isNotBlank()) return@runCatching profile.streamUrlOverride.trim()
-                    val framing = framingFor(profile)
-                    val session = ensureAuthenticatedSessionLocked(profile, framing, READ_TIMEOUT_MS)
-                    val chId = channel?.id ?: "1"
-                    val tvState = if (channel?.isRadio == true) "1" else "0"
+                val out = mutableListOf<String>()
+                if (profile.streamUrlOverride.isNotBlank()) {
+                    out.add(profile.streamUrlOverride.trim())
+                }
+                val framing = framingFor(profile)
+                val session = runCatching {
+                    ensureAuthenticatedSessionLocked(profile, framing, FALLBACK_READ_TIMEOUT_MS)
+                }.getOrNull()
+                val chId = channel?.id?.ifBlank { "1" } ?: "1"
+                val tvState = if (channel?.isRadio == true) "1" else "0"
+
+                if (session != null) {
                     val streamPayloads = if (isJsonFraming(framing)) {
                         listOf(
                             """{"request":"1009","array":[{"TvState":"$tvState","ProgramId":"$chId"}]}""",
@@ -1795,14 +1862,28 @@ class GmScreenProtocolClient(
                     }
                     for (payload in streamPayloads) {
                         val response = runCatching {
-                            sendWithReconnectLocked(profile, session, payload, framing, commandHint = 1009)?.text.orEmpty()
+                            sendWithReconnectLocked(profile, activeSession ?: session, payload, framing, commandHint = 1009)?.text.orEmpty()
                         }.getOrNull().orEmpty()
-                        val url = extractStreamUrl(response)
-                        if (url != null) return@runCatching url
+                        extractStreamUrl(response)?.let { out.add(it) }
                     }
-                    Thread.sleep(200)
-                    probeReachableStreamUrl(profile, channel)
+                    Thread.sleep(180)
                 }
+
+                channel?.streamUrl?.trim()?.takeIf { it.isNotBlank() }?.let { out.add(it) }
+                val primary = probeReachableStreamUrl(profile, channel)
+                out.add(primary)
+                val ip = profile.ipAddress
+                out.addAll(
+                    listOf(
+                        "http://$ip:8085/player.$chId",
+                        "http://$ip:8085/$chId.ts",
+                        "http://$ip:8085/",
+                        "rtsp://$ip:554/stream?alisatid=$chId",
+                        "rtsp://$ip:554/stream/$chId",
+                        "rtsp://$ip:554/stream"
+                    )
+                )
+                out.distinct()
             }
         }
 
@@ -1919,16 +2000,20 @@ class GmScreenProtocolClient(
         readTimeoutMs: Int = READ_TIMEOUT_MS
     ): PersistentSession {
         val session = openFreshSessionLocked(profile.ipAddress, profile.controlPort, readTimeoutMs)
-        val (loginFraming, loginPayload) = loginParamsFor(profile, framingHint)
-        runCatching {
-            sendRawPacketLocked(
-                profile = profile,
-                session = session,
-                payload = loginPayload,
-                framing = loginFraming,
-                expectReply = true,
-                commandHint = 998
-            )
+        val key = endpointKey(profile)
+        // Only send 998 handshake when this STB responded to 998 (prevents breaking ALi/GX boxes that start directly with 14/0)
+        if (key in loginRequiredEndpoints) {
+            val (loginFraming, loginPayload) = loginParamsFor(profile, framingHint)
+            runCatching {
+                sendRawPacketLocked(
+                    profile = profile,
+                    session = session,
+                    payload = loginPayload,
+                    framing = loginFraming,
+                    expectReply = true,
+                    commandHint = 998
+                )
+            }
         }
         return session
     }

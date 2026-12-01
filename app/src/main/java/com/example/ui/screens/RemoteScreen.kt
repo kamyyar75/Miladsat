@@ -25,7 +25,6 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.FastForward
@@ -69,36 +68,39 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.ConnectionStatus
+import com.example.data.model.CurrentChannelInfo
 import com.example.data.model.RemoteKey
+import com.example.ui.theme.AlertCoral
+import com.example.ui.theme.BroadcastAmber
+import com.example.ui.theme.BroadcastEmerald
 import com.example.ui.theme.JetBrainsMonoFamily
-import com.example.ui.theme.MidnightBorder
-import com.example.ui.theme.MidnightCanvas
-import com.example.ui.theme.MidnightCard
-import com.example.ui.theme.MidnightCardElevated
-import com.example.ui.theme.MidnightSurface
+import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.RemoteBlueKey
 import com.example.ui.theme.RemoteGreenKey
 import com.example.ui.theme.RemoteRedKey
 import com.example.ui.theme.RemoteYellowKey
-import com.example.ui.theme.SignalCrimson
-import com.example.ui.theme.SignalCyan
-import com.example.ui.theme.TextMuted
+import com.example.ui.theme.SlateBorder
+import com.example.ui.theme.SlateCard
+import com.example.ui.theme.SlateCardElevated
+import com.example.ui.theme.TelemetrySky
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 
 @Composable
 fun RemoteScreen(
     connectionStatus: ConnectionStatus,
+    currentReceiverChannel: CurrentChannelInfo? = null,
     lastKeySent: String?,
     onSendKey: (RemoteKey) -> Unit,
     onOpenQuickConnect: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
-    var remoteModeTab by remember { mutableIntStateOf(0) } // 0 = Main D-Pad, 1 = Numpad & Colors
+    var remoteModeTab by remember { mutableIntStateOf(0) } // 0 = D-Pad, 1 = 0-9 Keypad
 
     fun pressKey(key: RemoteKey) {
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -117,7 +119,6 @@ fun RemoteScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Connection prompt or error banner if not connected
             if (connectionStatus !is ConnectionStatus.Connected) {
                 val isError = connectionStatus is ConnectionStatus.Error
                 Surface(
@@ -125,10 +126,10 @@ fun RemoteScreen(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
                         .clickable { onOpenQuickConnect() },
-                    color = if (isError) SignalCrimson.copy(alpha = 0.12f) else MidnightCard,
+                    color = if (isError) AlertCoral.copy(alpha = 0.12f) else SlateCard,
                     border = BorderStroke(
                         1.dp,
-                        if (isError) SignalCrimson.copy(alpha = 0.55f) else SignalCyan.copy(alpha = 0.35f)
+                        if (isError) AlertCoral.copy(alpha = 0.55f) else BroadcastEmerald.copy(alpha = 0.4f)
                     )
                 ) {
                     Row(
@@ -140,19 +141,62 @@ fun RemoteScreen(
                             text = if (connectionStatus is ConnectionStatus.Error) {
                                 connectionStatus.messageFa
                             } else {
-                                "برای ارسال فرمان، به رسیور متصل شوید"
+                                "برای ارسال فرمان به تلویزیون، ابتدا رسیور را متصل کنید"
                             },
                             style = MaterialTheme.typography.bodyMedium,
-                            color = if (isError) SignalCrimson else TextSecondary,
+                            color = if (isError) AlertCoral else TextSecondary,
                             modifier = Modifier.weight(1f)
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = "اتصال",
                             style = MaterialTheme.typography.labelLarge,
-                            color = SignalCyan,
+                            color = BroadcastEmerald,
                             fontWeight = FontWeight.Bold
                         )
+                    }
+                }
+            } else {
+                // Live TV Sync Banner at top of Remote Deck
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = SlateCard,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, BroadcastEmerald.copy(alpha = 0.35f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Tv,
+                            contentDescription = null,
+                            tint = BroadcastEmerald,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            val chLabel = when {
+                                currentReceiverChannel == null -> "کنترل زنده ${connectionStatus.receiver.name}"
+                                currentReceiverChannel.number > 0 && currentReceiverChannel.name.isNotBlank() ->
+                                    "${currentReceiverChannel.number} • ${currentReceiverChannel.name}"
+                                currentReceiverChannel.name.isNotBlank() -> currentReceiverChannel.name
+                                else -> "کنترل زنده ${connectionStatus.receiver.name}"
+                            }
+                            Text(
+                                text = chLabel,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = TextPrimary,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (lastKeySent != null) "آخرین فرمان: $lastKeySent" else "همگام با رسیور روی تلویزیون",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (lastKeySent != null) BroadcastEmerald else TextSecondary
+                            )
+                        }
                     }
                 }
             }
@@ -166,46 +210,38 @@ fun RemoteScreen(
                 RemoteRoundAction(
                     icon = Icons.Default.PowerSettingsNew,
                     label = "پاور",
-                    tint = SignalCrimson,
-                    containerColor = SignalCrimson.copy(alpha = 0.16f),
-                    borderColor = SignalCrimson.copy(alpha = 0.5f),
+                    tint = AlertCoral,
+                    containerColor = AlertCoral.copy(alpha = 0.16f),
+                    borderColor = AlertCoral.copy(alpha = 0.55f),
                     tag = "remote_power_button",
                     onClick = { pressKey(RemoteKey.POWER) }
                 )
 
-                if (lastKeySent != null) {
-                    Surface(
-                        color = MidnightCard,
-                        shape = RoundedCornerShape(50),
-                        border = BorderStroke(1.dp, MidnightBorder)
-                    ) {
-                        Text(
-                            text = "ارسال شد: $lastKeySent",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = SignalCyan,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                        )
-                    }
-                } else {
+                Surface(
+                    color = SlateCard,
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(1.dp, SlateBorder)
+                ) {
                     Text(
-                        text = "کنترل از راه دور",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = TextSecondary
+                        text = if (lastKeySent != null) "ارسال شد: $lastKeySent" else "کنترل استودیو DishPro",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (lastKeySent != null) BroadcastEmerald else TextSecondary,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
                     )
                 }
 
                 RemoteRoundAction(
                     icon = Icons.AutoMirrored.Filled.VolumeOff,
                     label = "بی‌صدا",
-                    tint = TextPrimary,
-                    containerColor = MidnightCard,
-                    borderColor = MidnightBorder,
+                    tint = BroadcastAmber,
+                    containerColor = SlateCard,
+                    borderColor = SlateBorder,
                     tag = "remote_mute_button",
                     onClick = { pressKey(RemoteKey.MUTE) }
                 )
             }
 
-            // Quick Utility Strip: TV/Radio, Info, Audio, Sub, Sat, Fav
+            // Quick Utility Strip: TV/R, Info, Audio, Sub
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -216,16 +252,16 @@ fun RemoteScreen(
                 RemoteCompactChip("زیرنویس", Icons.Default.ClosedCaption, Modifier.weight(1f)) { pressKey(RemoteKey.SUBTITLE) }
             }
 
-            // Segmented Switch: Main Pad vs Numpad & Color Keys
+            // Segmented Switch: Main Pad vs Numpad
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                 SegmentedButton(
                     selected = remoteModeTab == 0,
                     onClick = { remoteModeTab = 0 },
                     shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
                     colors = SegmentedButtonDefaults.colors(
-                        activeContainerColor = SignalCyan.copy(alpha = 0.18f),
-                        activeContentColor = SignalCyan,
-                        inactiveContainerColor = MidnightCard,
+                        activeContainerColor = BroadcastEmerald.copy(alpha = 0.2f),
+                        activeContentColor = BroadcastEmerald,
+                        inactiveContainerColor = SlateCard,
                         inactiveContentColor = TextSecondary
                     )
                 ) {
@@ -236,24 +272,22 @@ fun RemoteScreen(
                     onClick = { remoteModeTab = 1 },
                     shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
                     colors = SegmentedButtonDefaults.colors(
-                        activeContainerColor = SignalCyan.copy(alpha = 0.18f),
-                        activeContentColor = SignalCyan,
-                        inactiveContainerColor = MidnightCard,
+                        activeContainerColor = BroadcastEmerald.copy(alpha = 0.2f),
+                        activeContentColor = BroadcastEmerald,
+                        inactiveContainerColor = SlateCard,
                         inactiveContentColor = TextSecondary
                     )
                 ) {
-                    Text("اعداد و کلیدهای رنگی")
+                    Text("شماره‌گیر 0-9 و کلیدها")
                 }
             }
 
             if (remoteModeTab == 0) {
-                // Main Ergonomic D-Pad + VOL / CH Rockers
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // VOL Rocker
                     RockerPill(
                         topLabel = "+",
                         centerLabel = "VOL",
@@ -266,7 +300,6 @@ fun RemoteScreen(
                         bottomTag = "remote_vol_down"
                     )
 
-                    // Circular Tactile D-Pad
                     TactileDPad(
                         onUp = { pressKey(RemoteKey.UP) },
                         onDown = { pressKey(RemoteKey.DOWN) },
@@ -275,7 +308,6 @@ fun RemoteScreen(
                         onOk = { pressKey(RemoteKey.OK) }
                     )
 
-                    // CH Rocker
                     RockerPill(
                         topLabel = "+",
                         centerLabel = "CH",
@@ -289,7 +321,6 @@ fun RemoteScreen(
                     )
                 }
 
-                // Menu / Back / Exit / EPG Row
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -297,7 +328,7 @@ fun RemoteScreen(
                     RemotePillButton(
                         text = "منو",
                         icon = Icons.Default.Menu,
-                        accent = SignalCyan,
+                        accent = BroadcastEmerald,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("remote_menu_button"),
@@ -313,7 +344,7 @@ fun RemoteScreen(
                     RemotePillButton(
                         text = "خروج",
                         icon = null,
-                        accent = SignalCrimson,
+                        accent = AlertCoral,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("remote_exit_button"),
@@ -321,7 +352,6 @@ fun RemoteScreen(
                     )
                 }
             } else {
-                // Numeric 0-9 Keypad
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -356,7 +386,7 @@ fun RemoteScreen(
                 }
             }
 
-            // Color Function Keys (Red, Green, Yellow, Blue)
+            // Color Function Keys
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -367,12 +397,12 @@ fun RemoteScreen(
                 ColorFunctionKey("آبی", RemoteBlueKey, Modifier.weight(1f)) { pressKey(RemoteKey.BLUE) }
             }
 
-            // Media Transport + Sat/Fav Strip
+            // Transport & Sat/Fav Strip
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                color = MidnightCard,
+                color = SlateCard,
                 shape = RoundedCornerShape(18.dp),
-                border = BorderStroke(1.dp, MidnightBorder)
+                border = BorderStroke(1.dp, SlateBorder)
             ) {
                 Row(
                     modifier = Modifier
@@ -382,12 +412,12 @@ fun RemoteScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     TransportIconBtn(Icons.Default.FastRewind, "عقب") { pressKey(RemoteKey.REWIND) }
-                    TransportIconBtn(Icons.Default.PlayArrow, "پخش/مکث", tint = SignalCyan) { pressKey(RemoteKey.PLAY_PAUSE) }
+                    TransportIconBtn(Icons.Default.PlayArrow, "پخش/مکث", tint = BroadcastEmerald) { pressKey(RemoteKey.PLAY_PAUSE) }
                     TransportIconBtn(Icons.Default.Stop, "توقف") { pressKey(RemoteKey.STOP) }
                     TransportIconBtn(Icons.Default.FastForward, "جلو") { pressKey(RemoteKey.FAST_FORWARD) }
-                    TransportIconBtn(Icons.Default.FiberManualRecord, "ضبط", tint = SignalCrimson) { pressKey(RemoteKey.RECORD) }
-                    TransportIconBtn(Icons.Default.SatelliteAlt, "ماهواره", tint = SignalCyan) { pressKey(RemoteKey.SAT) }
-                    TransportIconBtn(Icons.Default.Star, "علاقه") { pressKey(RemoteKey.FAV) }
+                    TransportIconBtn(Icons.Default.FiberManualRecord, "ضبط", tint = AlertCoral) { pressKey(RemoteKey.RECORD) }
+                    TransportIconBtn(Icons.Default.SatelliteAlt, "ماهواره", tint = TelemetrySky) { pressKey(RemoteKey.SAT) }
+                    TransportIconBtn(Icons.Default.Star, "علاقه", tint = BroadcastAmber) { pressKey(RemoteKey.FAV) }
                 }
             }
         }
@@ -408,20 +438,18 @@ private fun TactileDPad(
             .clip(CircleShape)
             .background(
                 Brush.radialGradient(
-                    colors = listOf(MidnightCardElevated, MidnightCard, MidnightSurface)
+                    colors = listOf(SlateCardElevated, SlateCard, ObsidianSurface)
                 )
             ),
         contentAlignment = Alignment.Center
     ) {
-        // Outer subtle ring border
         Surface(
             modifier = Modifier.fillMaxSize(),
             shape = CircleShape,
             color = Color.Transparent,
-            border = BorderStroke(1.5.dp, MidnightBorder)
+            border = BorderStroke(1.5.dp, SlateBorder)
         ) {}
 
-        // Up
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -435,7 +463,6 @@ private fun TactileDPad(
             Icon(Icons.Default.KeyboardArrowUp, contentDescription = "بالا", tint = TextPrimary, modifier = Modifier.size(30.dp))
         }
 
-        // Down
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -449,7 +476,6 @@ private fun TactileDPad(
             Icon(Icons.Default.KeyboardArrowDown, contentDescription = "پایین", tint = TextPrimary, modifier = Modifier.size(30.dp))
         }
 
-        // Left
         Box(
             modifier = Modifier
                 .align(Alignment.CenterStart)
@@ -463,7 +489,6 @@ private fun TactileDPad(
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "چپ", tint = TextPrimary, modifier = Modifier.size(30.dp))
         }
 
-        // Right
         Box(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
@@ -477,16 +502,15 @@ private fun TactileDPad(
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "راست", tint = TextPrimary, modifier = Modifier.size(30.dp))
         }
 
-        // Center OK
         Surface(
             modifier = Modifier
-                .size(76.dp)
+                .size(78.dp)
                 .clip(CircleShape)
                 .clickable { onOk() }
                 .testTag("remote_dpad_ok"),
             shape = CircleShape,
-            color = SignalCyan.copy(alpha = 0.18f),
-            border = BorderStroke(2.dp, SignalCyan)
+            color = BroadcastEmerald.copy(alpha = 0.18f),
+            border = BorderStroke(2.dp, BroadcastEmerald)
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Text(
@@ -494,7 +518,7 @@ private fun TactileDPad(
                     fontFamily = JetBrainsMonoFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = 18.sp,
-                    color = SignalCyan
+                    color = BroadcastEmerald
                 )
             }
         }
@@ -518,8 +542,8 @@ private fun RockerPill(
             .width(62.dp)
             .height(176.dp),
         shape = RoundedCornerShape(32.dp),
-        color = MidnightCard,
-        border = BorderStroke(1.dp, MidnightBorder)
+        color = SlateCard,
+        border = BorderStroke(1.dp, SlateBorder)
     ) {
         Column(
             modifier = Modifier.fillMaxSize(),
@@ -542,7 +566,7 @@ private fun RockerPill(
                 fontFamily = JetBrainsMonoFamily,
                 fontWeight = FontWeight.Bold,
                 fontSize = 12.sp,
-                color = SignalCyan
+                color = BroadcastEmerald
             )
 
             Box(
@@ -599,15 +623,15 @@ private fun RemoteCompactChip(
             .clip(RoundedCornerShape(12.dp))
             .clickable { onClick() },
         shape = RoundedCornerShape(12.dp),
-        color = MidnightCard,
-        border = BorderStroke(1.dp, MidnightBorder)
+        color = SlateCard,
+        border = BorderStroke(1.dp, SlateBorder)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
-            Icon(icon, contentDescription = label, tint = SignalCyan, modifier = Modifier.size(16.dp))
+            Icon(icon, contentDescription = label, tint = BroadcastEmerald, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(4.dp))
             Text(label, style = MaterialTheme.typography.labelLarge, color = TextPrimary, maxLines = 1)
         }
@@ -628,10 +652,10 @@ private fun RemotePillButton(
         shape = RoundedCornerShape(14.dp),
         contentPadding = PaddingValues(horizontal = 10.dp),
         colors = ButtonDefaults.filledTonalButtonColors(
-            containerColor = MidnightCard,
+            containerColor = SlateCard,
             contentColor = accent
         ),
-        border = BorderStroke(1.dp, MidnightBorder)
+        border = BorderStroke(1.dp, SlateBorder)
     ) {
         if (icon != null) {
             Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -653,8 +677,8 @@ private fun NumpadButton(
             .clip(RoundedCornerShape(14.dp))
             .clickable { onClick() },
         shape = RoundedCornerShape(14.dp),
-        color = MidnightCard,
-        border = BorderStroke(1.dp, MidnightBorder)
+        color = SlateCard,
+        border = BorderStroke(1.dp, SlateBorder)
     ) {
         Box(contentAlignment = Alignment.Center) {
             Text(

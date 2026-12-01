@@ -60,12 +60,13 @@ import com.example.ui.screens.QuickConnectModal
 import com.example.ui.screens.ReceiverTopBar
 import com.example.ui.screens.ReceiversSettingsScreen
 import com.example.ui.screens.RemoteScreen
+import com.example.ui.screens.SettingsAndDiagnosticsSheet
 import com.example.ui.screens.SignalMeterScreen
-import com.example.ui.theme.MidnightCanvas
-import com.example.ui.theme.MidnightCard
-import com.example.ui.theme.MidnightSurface
-import com.example.ui.theme.SatLinkTheme
-import com.example.ui.theme.SignalCyan
+import com.example.ui.theme.BroadcastEmerald
+import com.example.ui.theme.DishProTheme
+import com.example.ui.theme.ObsidianCanvas
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.SlateCard
 import com.example.ui.theme.TextSecondary
 import com.example.ui.viewmodel.SatLinkViewModel
 
@@ -76,6 +77,20 @@ private sealed class NavDestination(
     val unselectedIcon: ImageVector,
     val testTag: String
 ) {
+    data object Hub : NavDestination(
+        route = "hub",
+        labelFa = "رسیور من",
+        selectedIcon = Icons.Filled.Router,
+        unselectedIcon = Icons.Outlined.Router,
+        testTag = "nav_receivers"
+    )
+    data object LiveTv : NavDestination(
+        route = "live_tv",
+        labelFa = "تلویزیون زنده",
+        selectedIcon = Icons.Filled.LiveTv,
+        unselectedIcon = Icons.Outlined.LiveTv,
+        testTag = "nav_channels"
+    )
     data object Remote : NavDestination(
         route = "remote",
         labelFa = "کنترل",
@@ -83,26 +98,12 @@ private sealed class NavDestination(
         unselectedIcon = Icons.Outlined.SettingsRemote,
         testTag = "nav_remote"
     )
-    data object Channels : NavDestination(
-        route = "channels",
-        labelFa = "شبکه‌ها",
-        selectedIcon = Icons.Filled.LiveTv,
-        unselectedIcon = Icons.Outlined.LiveTv,
-        testTag = "nav_channels"
-    )
-    data object Signal : NavDestination(
-        route = "signal",
-        labelFa = "سیگنال‌متر",
+    data object Finder : NavDestination(
+        route = "finder",
+        labelFa = "دیش و سیگنال",
         selectedIcon = Icons.Filled.Sensors,
         unselectedIcon = Icons.Outlined.Sensors,
         testTag = "nav_signal"
-    )
-    data object Receivers : NavDestination(
-        route = "receivers",
-        labelFa = "رسیورها",
-        selectedIcon = Icons.Filled.Router,
-        unselectedIcon = Icons.Outlined.Router,
-        testTag = "nav_receivers"
     )
 }
 
@@ -111,9 +112,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            SatLinkTheme {
+            DishProTheme {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                    SatLinkRootApp()
+                    DishProRootApp()
                 }
             }
         }
@@ -121,18 +122,19 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun SatLinkRootApp(
+fun DishProRootApp(
     viewModel: SatLinkViewModel = viewModel()
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
-    val currentRoute = backStackEntry?.destination?.route ?: NavDestination.Remote.route
+    val currentRoute = backStackEntry?.destination?.route ?: NavDestination.Hub.route
 
     val connectionStatus by viewModel.connectionStatus.collectAsStateWithLifecycle()
     val savedReceivers by viewModel.savedReceivers.collectAsStateWithLifecycle()
     val scanProgress by viewModel.scanProgress.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val playerState by viewModel.playerState.collectAsStateWithLifecycle()
+    val activeChannels by viewModel.activeChannels.collectAsStateWithLifecycle()
     val channels by viewModel.filteredChannels.collectAsStateWithLifecycle()
     val searchQuery by viewModel.channelSearchQuery.collectAsStateWithLifecycle()
     val channelFilter by viewModel.channelFilter.collectAsStateWithLifecycle()
@@ -153,6 +155,7 @@ fun SatLinkRootApp(
 
     var showQuickConnect by remember { mutableStateOf(false) }
     var showAddReceiverDialog by remember { mutableStateOf(false) }
+    var showSettingsSheet by remember { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(toastMessage) {
@@ -165,10 +168,10 @@ fun SatLinkRootApp(
 
     val destinations = remember {
         listOf(
+            NavDestination.Hub,
+            NavDestination.LiveTv,
             NavDestination.Remote,
-            NavDestination.Channels,
-            NavDestination.Signal,
-            NavDestination.Receivers
+            NavDestination.Finder
         )
     }
 
@@ -185,14 +188,14 @@ fun SatLinkRootApp(
 
         Scaffold(
             modifier = Modifier.fillMaxSize(),
-            containerColor = MidnightCanvas,
+            containerColor = ObsidianCanvas,
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             bottomBar = {
                 if (!useNavigationRail) {
                     NavigationBar(
-                        containerColor = MidnightSurface,
-                        tonalElevation = 4.dp
+                        containerColor = ObsidianSurface,
+                        tonalElevation = 0.dp
                     ) {
                         destinations.forEach { dest ->
                             val selected = currentRoute == dest.route
@@ -212,9 +215,9 @@ fun SatLinkRootApp(
                                     )
                                 },
                                 colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = SignalCyan,
-                                    selectedTextColor = SignalCyan,
-                                    indicatorColor = MidnightCard,
+                                    selectedIconColor = BroadcastEmerald,
+                                    selectedTextColor = BroadcastEmerald,
+                                    indicatorColor = SlateCard,
                                     unselectedIconColor = TextSecondary,
                                     unselectedTextColor = TextSecondary
                                 ),
@@ -232,7 +235,7 @@ fun SatLinkRootApp(
             ) {
                 if (useNavigationRail) {
                     NavigationRail(
-                        containerColor = MidnightSurface,
+                        containerColor = ObsidianSurface,
                         modifier = Modifier.fillMaxHeight()
                     ) {
                         destinations.forEach { dest ->
@@ -248,9 +251,9 @@ fun SatLinkRootApp(
                                 },
                                 label = { Text(dest.labelFa) },
                                 colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = SignalCyan,
-                                    selectedTextColor = SignalCyan,
-                                    indicatorColor = MidnightCard,
+                                    selectedIconColor = BroadcastEmerald,
+                                    selectedTextColor = BroadcastEmerald,
+                                    indicatorColor = SlateCard,
                                     unselectedIconColor = TextSecondary,
                                     unselectedTextColor = TextSecondary
                                 ),
@@ -264,24 +267,40 @@ fun SatLinkRootApp(
                     ReceiverTopBar(
                         connectionStatus = connectionStatus,
                         playerState = playerState,
+                        currentReceiverChannel = currentReceiverChannel,
                         onOpenQuickConnect = { showQuickConnect = true },
+                        onOpenSettings = { showSettingsSheet = true },
                         onDisconnect = { viewModel.disconnectReceiver() }
                     )
 
                     Box(modifier = Modifier.weight(1f)) {
                         NavHost(
                             navController = navController,
-                            startDestination = NavDestination.Remote.route
+                            startDestination = NavDestination.Hub.route
                         ) {
-                            composable(NavDestination.Remote.route) {
-                                RemoteScreen(
+                            composable(NavDestination.Hub.route) {
+                                ReceiversSettingsScreen(
                                     connectionStatus = connectionStatus,
-                                    lastKeySent = lastKeySent,
-                                    onSendKey = viewModel::sendRemoteKey,
-                                    onOpenQuickConnect = { showQuickConnect = true }
+                                    savedReceivers = savedReceivers,
+                                    scanProgress = scanProgress,
+                                    currentReceiverChannel = currentReceiverChannel,
+                                    channelCount = activeChannels.size,
+                                    diagnosticNote = diagnosticNote,
+                                    isRunningDiagnostics = isRunningDiagnostics,
+                                    onRunDiagnostics = viewModel::runProtocolDiagnostics,
+                                    onStartScan = viewModel::startLanScan,
+                                    onOpenAddManual = { showAddReceiverDialog = true },
+                                    onConnectSaved = viewModel::connectToReceiver,
+                                    onConnectDiscovered = viewModel::connectToDiscoveredDevice,
+                                    onDisconnect = viewModel::disconnectReceiver,
+                                    onDeleteSaved = viewModel::deleteReceiver,
+                                    onGoToLiveTv = { navigateTo(NavDestination.LiveTv.route) },
+                                    onGoToRemote = { navigateTo(NavDestination.Remote.route) },
+                                    onGoToSignalMeter = { navigateTo(NavDestination.Finder.route) },
+                                    onOpenSettingsSheet = { showSettingsSheet = true }
                                 )
                             }
-                            composable(NavDestination.Channels.route) {
+                            composable(NavDestination.LiveTv.route) {
                                 ChannelsPlayerScreen(
                                     connectionStatus = connectionStatus,
                                     channels = channels,
@@ -312,7 +331,16 @@ fun SatLinkRootApp(
                                     onOpenQuickConnect = { showQuickConnect = true }
                                 )
                             }
-                            composable(NavDestination.Signal.route) {
+                            composable(NavDestination.Remote.route) {
+                                RemoteScreen(
+                                    connectionStatus = connectionStatus,
+                                    currentReceiverChannel = currentReceiverChannel,
+                                    lastKeySent = lastKeySent,
+                                    onSendKey = viewModel::sendRemoteKey,
+                                    onOpenQuickConnect = { showQuickConnect = true }
+                                )
+                            }
+                            composable(NavDestination.Finder.route) {
                                 SignalMeterScreen(
                                     connectionStatus = connectionStatus,
                                     telemetry = signalTelemetry,
@@ -340,32 +368,25 @@ fun SatLinkRootApp(
                                     onOpenQuickConnect = { showQuickConnect = true }
                                 )
                             }
-                            composable(NavDestination.Receivers.route) {
-                                ReceiversSettingsScreen(
-                                    connectionStatus = connectionStatus,
-                                    savedReceivers = savedReceivers,
-                                    scanProgress = scanProgress,
-                                    settings = settings,
-                                    diagnosticNote = diagnosticNote,
-                                    isRunningDiagnostics = isRunningDiagnostics,
-                                    onRunDiagnostics = viewModel::runProtocolDiagnostics,
-                                    onStartScan = viewModel::startLanScan,
-                                    onOpenAddManual = { showAddReceiverDialog = true },
-                                    onConnectSaved = viewModel::connectToReceiver,
-                                    onConnectDiscovered = viewModel::connectToDiscoveredDevice,
-                                    onDisconnect = viewModel::disconnectReceiver,
-                                    onDeleteSaved = viewModel::deleteReceiver,
-                                    onBufferProfileChange = viewModel::setBufferProfile,
-                                    onAutoReconnectChange = viewModel::setAutoReconnect,
-                                    onWifiLockChange = viewModel::setHighPerfWifiLock,
-                                    onPollIntervalChange = viewModel::setSignalPollInterval
-                                )
-                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    if (showSettingsSheet) {
+        SettingsAndDiagnosticsSheet(
+            settings = settings,
+            diagnosticNote = diagnosticNote,
+            isRunningDiagnostics = isRunningDiagnostics,
+            onDismiss = { showSettingsSheet = false },
+            onBufferProfileChange = viewModel::setBufferProfile,
+            onAutoReconnectChange = viewModel::setAutoReconnect,
+            onWifiLockChange = viewModel::setHighPerfWifiLock,
+            onPollIntervalChange = viewModel::setSignalPollInterval,
+            onRunDiagnostics = viewModel::runProtocolDiagnostics
+        )
     }
 
     if (showQuickConnect) {
@@ -376,7 +397,7 @@ fun SatLinkRootApp(
             onConnectSaved = viewModel::connectToReceiver,
             onOpenAddNew = { showAddReceiverDialog = true },
             onGoToScanner = {
-                navigateTo(NavDestination.Receivers.route)
+                navigateTo(NavDestination.Hub.route)
                 viewModel.startLanScan()
             }
         )

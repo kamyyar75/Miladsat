@@ -1,11 +1,11 @@
 <resources>
-    <string name="app_name">SatLink</string>
+    <string name="app_name">DishPro</string>
 
     <!-- Navigation -->
+    <string name="nav_hub">رسیور من</string>
+    <string name="nav_tv">تلویزیون زنده</string>
     <string name="nav_remote">کنترل</string>
-    <string name="nav_channels">شبکه‌ها</string>
-    <string name="nav_signal">سیگنال‌متر</string>
-    <string name="nav_receivers">رسیورها</string>
+    <string name="nav_finder">دیش و سیگنال</string>
 
     <!-- Connection Status -->
     <string name="status_connected">متصل</string>
@@ -14,70 +14,10 @@
     <string name="status_error">خطای اتصال</string>
     <string name="action_connect_receiver">اتصال به رسیور</string>
     <string name="action_disconnect">قطع اتصال</string>
-    <string name="action_scan_lan">جستجوی خودکار وای‌فای</string>
-    <string name="action_scanning">در حال اسکن شبکه…</string>
-    <string name="action_add_receiver">افزودن دستی رسیور</string>
+    <string name="action_scan_lan">رادار خودکار وای‌فای</string>
+    <string name="action_scanning">در حال جستجو…</string>
+    <string name="action_add_receiver">ورود دستی IP</string>
 
-    <!-- Remote Control -->
-    <string name="remote_title">ریموت کنترل هوشمند</string>
-    <string name="remote_dpad_ok">OK</string>
-    <string name="remote_power">خاموش/روشن</string>
-    <string name="remote_mute">بی‌صدا</string>
-    <string name="remote_menu">منو</string>
-    <string name="remote_exit">خروج</string>
-    <string name="remote_info">اطلاعات</string>
-    <string name="remote_epg">EPG</string>
-    <string name="remote_fav">علاقه</string>
-    <string name="remote_sat">ماهواره</string>
-    <string name="remote_audio">صدا</string>
-    <string name="remote_sub">زیرنویس</string>
-    <string name="remote_recall">برگشت</string>
-    <string name="remote_tv_radio">TV/Radio</string>
-    <string name="remote_tab_main">اصلی</string>
-    <string name="remote_tab_numpad">شماره‌ها</string>
-    <string name="remote_no_receiver_hint">برای ارسال فرمان، ابتدا به رسیور متصل شوید</string>
-
-    <!-- Channels & Live Player -->
-    <string name="channels_title">پخش زنده و لیست شبکه‌ها</string>
-    <string name="channels_search_hint">جستجوی نام یا شماره شبکه…</string>
-    <string name="channels_all">همه</string>
-    <string name="channels_favorites">علاقه‌مندی‌ها</string>
-    <string name="channels_hd">HD / 4K</string>
-    <string name="player_no_stream">شبکه‌ای در حال پخش نیست</string>
-    <string name="player_select_channel_hint">یک شبکه را انتخاب کنید یا آدرس پخش مستقیم (RTSP / HTTP / M3U8) وارد کنید</string>
-    <string name="player_direct_url_hint">آدرس جریان (مثلاً rtsp://192.168.1.50:554/stream)</string>
-    <string name="player_play_url">پخش آدرس</string>
-    <string name="player_reconnecting">تلاش برای اتصال مجدد بدون قطع و وصلی…</string>
-    <string name="player_buffering">در حال بافر پایدار…</string>
-    <string name="player_live">پخش زنده</string>
-    <string name="buffer_anti_freeze">ضد قطع و وصلی (پایدار)</string>
-    <string name="buffer_balanced">متعادل</string>
-    <string name="buffer_low_latency">کم‌تاخیر (آنی)</string>
-
-    <!-- Signal Meter -->
-    <string name="signal_title">سیگنال‌متر و تنظیم دیش</string>
-    <string name="signal_strength">قدرت سیگنال</string>
-    <string name="signal_quality">کیفیت (SNR)</string>
-    <string name="signal_locked">LOCKED • قفل شد</string>
-    <string name="signal_unlocked">NO LOCK • بدون قفل</string>
-    <string name="signal_beeper_on">بوق تنظیم فعال</string>
-    <string name="signal_beeper_off">بوق تنظیم خاموش</string>
-    <string name="signal_rooftop_mode">حالت آفتاب (اعداد بزرگ)</string>
-    <string name="signal_tune_tp">ارسال فرکانس به رسیور</string>
-    <string name="signal_add_tp">افزودن فرکانس جدید</string>
-    <string name="signal_compass_title">قطب‌نما و زاویه دیش (سنسور گوشی)</string>
-    <string name="signal_azimuth">سمت (Azimuth)</string>
-    <string name="signal_elevation">ارتفاع (Elevation)</string>
-    <string name="signal_skew">چرخش ال‌ان‌بی (Skew)</string>
-    <string name="signal_live_chart">نمودار زنده نوسان سیگنال</string>
-
-    <!-- Receivers & Settings -->
-    <string name="receivers_title">مدیریت رسیورها و تنظیمات</string>
-    <string name="receivers_saved">رسیورهای ذخیره‌شده</string>
-    <string name="receivers_discovered">دستگاه‌های یافت‌شده در شبکه</string>
-    <string name="receivers_empty">هنوز رسیوری ذخیره نشده است</string>
-    <string name="settings_streaming_title">تنظیمات پخش بدون قطع و وصلی</string>
-    <string name="settings_polling_title">سرعت به‌روزرسانی سیگنال‌متر</string>
-    <string name="settings_wifilock_title">قفل وای‌فای پرقدرت (جلوگیری از قطع در پس‌زمینه)</string>
-    <string name="settings_autoreconnect_title">اتصال مجدد خودکار هنگام افت جریان</string>
+    <!-- Settings -->
+    <string name="settings_title">تنظیمات پخش و شبکه</string>
 </resources>

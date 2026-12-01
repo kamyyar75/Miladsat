@@ -52,8 +52,9 @@ import kotlinx.coroutines.launch
 
 enum class ChannelFilter {
     ALL,
-    FAVORITES,
-    HD
+    HD,
+    RADIO,
+    FAVORITES
 }
 
 class SatLinkViewModel(application: Application) : AndroidViewModel(application) {
@@ -153,8 +154,9 @@ class SatLinkViewModel(application: Application) : AndroidViewModel(application)
         channels.filter { ch ->
             val matchesFilter = when (filter) {
                 ChannelFilter.ALL -> true
-                ChannelFilter.FAVORITES -> ch.isFavorite
                 ChannelFilter.HD -> ch.isHd
+                ChannelFilter.RADIO -> ch.isRadio
+                ChannelFilter.FAVORITES -> ch.isFavorite
             }
             val q = query.trim()
             val matchesQuery = q.isBlank() ||
@@ -420,12 +422,19 @@ class SatLinkViewModel(application: Application) : AndroidViewModel(application)
         val connected = _connectionStatus.value as? ConnectionStatus.Connected ?: return
         viewModelScope.launch {
             protocolClient.fetchCurrentChannel(connected.receiver).onSuccess { rawInfo ->
+                if (gmScreenClient.lastDiagnosticNote.isNotBlank()) {
+                    _diagnosticNote.value = gmScreenClient.lastDiagnosticNote
+                }
                 if (rawInfo != null) {
                     _currentReceiverChannel.value = enrichCurrentChannel(
                         rawInfo,
                         connected.receiver,
                         activeChannels.value
                     )
+                }
+            }.onFailure {
+                if (gmScreenClient.lastDiagnosticNote.isNotBlank()) {
+                    _diagnosticNote.value = gmScreenClient.lastDiagnosticNote
                 }
             }
         }
@@ -484,29 +493,36 @@ class SatLinkViewModel(application: Application) : AndroidViewModel(application)
         }
         viewModelScope.launch {
             val result = protocolClient.zapChannel(connected.receiver, channel)
+            val fallbackCandidates = protocolClient.resolveStreamCandidates(connected.receiver, channel)
             result.onSuccess { streamUrl ->
+                val candidates = (listOf(streamUrl) + fallbackCandidates)
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                val primaryUrl = candidates.firstOrNull() ?: streamUrl
                 _currentReceiverChannel.value = CurrentChannelInfo(
                     programId = channel.id,
                     number = channel.number,
                     name = channel.name,
                     satellite = channel.satellite,
                     transponder = channel.transponder,
-                    streamUrl = streamUrl
+                    streamUrl = primaryUrl
                 )
-                prefsRepo.setLastStreamUrl(streamUrl)
-                playerManager.playStream(streamUrl, "${channel.number} • ${channel.name}")
+                prefsRepo.setLastStreamUrl(primaryUrl)
+                playerManager.playStreamCandidates(candidates, "${channel.number} • ${channel.name}")
             }.onFailure {
-                // If socket zap failed but channel already carries a direct stream URL, attempt direct play
-                if (channel.streamUrl.isNotBlank()) {
+                if (fallbackCandidates.isNotEmpty()) {
+                    val primaryUrl = fallbackCandidates.first()
                     _currentReceiverChannel.value = CurrentChannelInfo(
                         programId = channel.id,
                         number = channel.number,
                         name = channel.name,
                         satellite = channel.satellite,
                         transponder = channel.transponder,
-                        streamUrl = channel.streamUrl
+                        streamUrl = primaryUrl
                     )
-                    playerManager.playStream(channel.streamUrl, "${channel.number} • ${channel.name}")
+                    prefsRepo.setLastStreamUrl(primaryUrl)
+                    playerManager.playStreamCandidates(fallbackCandidates, "${channel.number} • ${channel.name}")
                 } else {
                     _toastMessage.value = "خطا در تعویض یا دریافت جریان شبکه"
                 }
@@ -563,22 +579,34 @@ class SatLinkViewModel(application: Application) : AndroidViewModel(application)
                         transponder = enriched.transponder,
                         streamUrl = enriched.streamUrl
                     )
-                    val url = protocolClient.resolveStreamUrl(connected.receiver, tempChannel)
-                        .getOrElse {
-                            enriched.streamUrl.ifBlank { "http://${connected.receiver.ipAddress}:8085/player.${tempChannel.id}" }
+                    val candidates = protocolClient.resolveStreamCandidates(connected.receiver, tempChannel)
+                        .ifEmpty {
+                            listOfNotNull(
+                                enriched.streamUrl.takeIf { it.isNotBlank() },
+                                "http://${connected.receiver.ipAddress}:8085/player.${tempChannel.id}",
+                                "rtsp://${connected.receiver.ipAddress}:554/stream"
+                            )
                         }
-                    prefsRepo.setLastStreamUrl(url)
-                    playerManager.playStream(url, "${tempChannel.number} • ${tempChannel.name}")
+                    val primaryUrl = candidates.first()
+                    prefsRepo.setLastStreamUrl(primaryUrl)
+                    playerManager.playStreamCandidates(candidates, "${tempChannel.number} • ${tempChannel.name}")
                 }
             } else {
                 val fallback = activeChannels.value.firstOrNull()
                 if (fallback != null) {
                     zapAndPlayChannel(fallback)
                 } else {
-                    val url = protocolClient.resolveStreamUrl(connected.receiver, null)
-                        .getOrElse { "http://${connected.receiver.ipAddress}:8085/player.1" }
-                    prefsRepo.setLastStreamUrl(url)
-                    playerManager.playStream(url, "پخش زنده رسیور")
+                    val candidates = protocolClient.resolveStreamCandidates(connected.receiver, null)
+                        .ifEmpty {
+                            listOf(
+                                "http://${connected.receiver.ipAddress}:8085/player.1",
+                                "http://${connected.receiver.ipAddress}:8085/",
+                                "rtsp://${connected.receiver.ipAddress}:554/stream"
+                            )
+                        }
+                    val primaryUrl = candidates.first()
+                    prefsRepo.setLastStreamUrl(primaryUrl)
+                    playerManager.playStreamCandidates(candidates, "پخش زنده رسیور")
                 }
             }
         }
@@ -670,6 +698,9 @@ class SatLinkViewModel(application: Application) : AndroidViewModel(application)
                         _signalHistory.value = updatedHistory
                     }.onFailure { err ->
                         _signalErrorFa.value = err.localizedMessage ?: "عدم دریافت تله‌متری سیگنال"
+                        if (gmScreenClient.lastDiagnosticNote.isNotBlank()) {
+                            _diagnosticNote.value = gmScreenClient.lastDiagnosticNote
+                        }
                         audioBeeper.updateTelemetry(0, false)
                     }
                 } else {

@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SkipNext
@@ -89,16 +90,16 @@ import com.example.data.model.ConnectionStatus
 import com.example.data.model.CurrentChannelInfo
 import com.example.hardware.StreamPlaybackStatus
 import com.example.hardware.StreamPlayerState
+import com.example.ui.theme.AlertCoral
+import com.example.ui.theme.BroadcastAmber
+import com.example.ui.theme.BroadcastEmerald
 import com.example.ui.theme.JetBrainsMonoFamily
-import com.example.ui.theme.MidnightBorder
-import com.example.ui.theme.MidnightCanvas
-import com.example.ui.theme.MidnightCard
-import com.example.ui.theme.MidnightCardElevated
-import com.example.ui.theme.MidnightSurface
-import com.example.ui.theme.SignalAmber
-import com.example.ui.theme.SignalCrimson
-import com.example.ui.theme.SignalCyan
-import com.example.ui.theme.SignalEmerald
+import com.example.ui.theme.ObsidianCanvas
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.SlateBorder
+import com.example.ui.theme.SlateCard
+import com.example.ui.theme.SlateCardElevated
+import com.example.ui.theme.TelemetrySky
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
@@ -139,7 +140,7 @@ fun ChannelsPlayerScreen(
     var isFullscreen by remember { mutableStateOf(false) }
     var showDirectUrlBar by remember { mutableStateOf(false) }
     var directUrlInput by remember(lastStreamUrl) { mutableStateOf(lastStreamUrl) }
-    var resizeModeIndex by remember { mutableIntStateOf(0) } // 0=Fit, 1=Zoom/Fill, 2=Stretch
+    var resizeModeIndex by remember { mutableIntStateOf(0) } // 0=Fit, 1=Zoom, 2=Fill
 
     if (isFullscreen) {
         val context = LocalContext.current
@@ -178,7 +179,6 @@ fun ChannelsPlayerScreen(
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        // Live Media3 Viewport
         VideoViewport(
             playerState = playerState,
             bufferProfile = bufferProfile,
@@ -198,7 +198,6 @@ fun ChannelsPlayerScreen(
                 .aspectRatio(16f / 9f)
         )
 
-        // Current TV Receiver Channel Sync Strip (matches G-MScreen "Now on TV")
         if (connectionStatus is ConnectionStatus.Connected) {
             CurrentReceiverChannelStrip(
                 currentChannel = currentReceiverChannel,
@@ -210,8 +209,8 @@ fun ChannelsPlayerScreen(
 
         // Anti-Freeze Buffer Profile Strip + Direct Stream URL Toggle
         Surface(
-            color = MidnightSurface,
-            border = BorderStroke(1.dp, MidnightBorder)
+            color = ObsidianSurface,
+            border = BorderStroke(1.dp, SlateBorder)
         ) {
             Column(
                 modifier = Modifier
@@ -234,8 +233,8 @@ fun ChannelsPlayerScreen(
                                 )
                             },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = SignalEmerald.copy(alpha = 0.2f),
-                                selectedLabelColor = SignalEmerald
+                                selectedContainerColor = BroadcastEmerald.copy(alpha = 0.2f),
+                                selectedLabelColor = BroadcastEmerald
                             )
                         )
                     }
@@ -248,8 +247,8 @@ fun ChannelsPlayerScreen(
                             },
                             label = { Text("پخش لینک مستقیم") },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = SignalCyan.copy(alpha = 0.2f),
-                                selectedLabelColor = SignalCyan
+                                selectedContainerColor = TelemetrySky.copy(alpha = 0.2f),
+                                selectedLabelColor = TelemetrySky
                             )
                         )
                     }
@@ -264,7 +263,7 @@ fun ChannelsPlayerScreen(
                         OutlinedTextField(
                             value = directUrlInput,
                             onValueChange = { directUrlInput = it },
-                            placeholder = { Text("rtsp://192.168.1.50:554/stream یا http://...") },
+                            placeholder = { Text("http://192.168.1.50:8085/player.1 یا rtsp://...") },
                             singleLine = true,
                             modifier = Modifier
                                 .weight(1f)
@@ -273,8 +272,8 @@ fun ChannelsPlayerScreen(
                         Button(
                             onClick = { onPlayDirectUrl(directUrlInput) },
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = SignalCyan,
-                                contentColor = MidnightCanvas
+                                containerColor = BroadcastEmerald,
+                                contentColor = ObsidianCanvas
                             ),
                             modifier = Modifier
                                 .height(54.dp)
@@ -324,38 +323,49 @@ fun ChannelsPlayerScreen(
                         .clip(RoundedCornerShape(14.dp))
                         .clickable(enabled = !isRefreshing) { onRefreshChannels() }
                         .testTag("refresh_channels_button"),
-                    color = MidnightCard,
-                    border = BorderStroke(1.dp, MidnightBorder)
+                    color = SlateCard,
+                    border = BorderStroke(1.dp, SlateBorder)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         if (isRefreshing) {
-                            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp, color = SignalCyan)
+                            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp, color = BroadcastEmerald)
                         } else {
-                            Icon(Icons.Default.Refresh, contentDescription = "به‌روزرسانی لیست شبکه‌ها", tint = SignalCyan)
+                            Icon(Icons.Default.Refresh, contentDescription = "به‌روزرسانی لیست شبکه‌ها", tint = BroadcastEmerald)
                         }
                     }
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ChannelFilterChip("همه", selectedFilter == ChannelFilter.ALL) {
-                    onFilterChange(ChannelFilter.ALL)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item {
+                    ChannelFilterChip("همه", selectedFilter == ChannelFilter.ALL) {
+                        onFilterChange(ChannelFilter.ALL)
+                    }
                 }
-                ChannelFilterChip("علاقه‌مندی‌ها", selectedFilter == ChannelFilter.FAVORITES) {
-                    onFilterChange(ChannelFilter.FAVORITES)
+                item {
+                    ChannelFilterChip("HD / 4K", selectedFilter == ChannelFilter.HD) {
+                        onFilterChange(ChannelFilter.HD)
+                    }
                 }
-                ChannelFilterChip("HD / 4K", selectedFilter == ChannelFilter.HD) {
-                    onFilterChange(ChannelFilter.HD)
+                item {
+                    ChannelFilterChip("رادیو", selectedFilter == ChannelFilter.RADIO) {
+                        onFilterChange(ChannelFilter.RADIO)
+                    }
+                }
+                item {
+                    ChannelFilterChip("علاقه‌مندی‌ها", selectedFilter == ChannelFilter.FAVORITES) {
+                        onFilterChange(ChannelFilter.FAVORITES)
+                    }
                 }
             }
         }
 
-        // Channel List
+        // Channel List or Empty State
         if (channels.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(24.dp),
+                    .padding(20.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Column(
@@ -363,24 +373,24 @@ fun ChannelsPlayerScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     if (isRefreshing) {
-                        CircularProgressIndicator(color = SignalCyan)
+                        CircularProgressIndicator(color = BroadcastEmerald)
                         Text(
                             text = "در حال دریافت لیست شبکه‌ها از رسیور…",
                             style = MaterialTheme.typography.bodyLarge,
-                            color = SignalCyan
+                            color = BroadcastEmerald
                         )
                     } else {
                         Icon(
                             imageVector = Icons.Default.LiveTv,
                             contentDescription = null,
-                            tint = SignalCyan.copy(alpha = 0.6f),
-                            modifier = Modifier.size(48.dp)
+                            tint = BroadcastEmerald.copy(alpha = 0.65f),
+                            modifier = Modifier.size(46.dp)
                         )
                         Text(
                             text = if (connectionStatus is ConnectionStatus.Connected) {
-                                "لیست شبکه‌ای از رسیور دریافت نشد یا مطابق جستجو نبود."
+                                "لیست شبکه‌ای از رسیور دریافت نشد یا مطابق فیلتر نبود."
                             } else {
-                                "برای دریافت خودکار شبکه‌های رسیور متصل شوید، یا از بالا «پخش لینک مستقیم» را بزنید."
+                                "برای دریافت خودکار شبکه‌ها به رسیور متصل شوید، یا از بالا «پخش لینک مستقیم» را بزنید."
                             },
                             style = MaterialTheme.typography.bodyLarge,
                             color = TextSecondary
@@ -390,7 +400,7 @@ fun ChannelsPlayerScreen(
                                 text = diagnosticNote,
                                 fontFamily = JetBrainsMonoFamily,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = SignalAmber
+                                color = BroadcastAmber
                             )
                         }
                         if (connectionStatus is ConnectionStatus.Connected) {
@@ -398,8 +408,8 @@ fun ChannelsPlayerScreen(
                                 Button(
                                     onClick = onRefreshChannels,
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = SignalCyan,
-                                        contentColor = MidnightCanvas
+                                        containerColor = BroadcastEmerald,
+                                        contentColor = ObsidianCanvas
                                     )
                                 ) {
                                     Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -410,8 +420,8 @@ fun ChannelsPlayerScreen(
                                     onClick = onRunDiagnostics,
                                     enabled = !isRunningDiagnostics,
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = MidnightCardElevated,
-                                        contentColor = SignalAmber
+                                        containerColor = SlateCardElevated,
+                                        contentColor = BroadcastAmber
                                     )
                                 ) {
                                     Text(if (isRunningDiagnostics) "در حال تست…" else "تست پاسخ رسیور")
@@ -421,8 +431,8 @@ fun ChannelsPlayerScreen(
                             Button(
                                 onClick = onOpenQuickConnect,
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = SignalCyan,
-                                    contentColor = MidnightCanvas
+                                    containerColor = BroadcastEmerald,
+                                    contentColor = ObsidianCanvas
                                 )
                             ) {
                                 Text("اتصال به رسیور", fontWeight = FontWeight.Bold)
@@ -506,13 +516,13 @@ private fun VideoViewport(
         } else {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.padding(16.dp)
             ) {
                 Icon(
                     imageVector = Icons.Default.LiveTv,
                     contentDescription = null,
-                    tint = SignalCyan.copy(alpha = 0.7f),
+                    tint = BroadcastEmerald.copy(alpha = 0.75f),
                     modifier = Modifier.size(38.dp)
                 )
                 Text(
@@ -530,8 +540,8 @@ private fun VideoViewport(
                     Button(
                         onClick = onWatchCurrentReceiverChannel,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = SignalCyan,
-                            contentColor = MidnightCanvas
+                            containerColor = BroadcastEmerald,
+                            contentColor = ObsidianCanvas
                         ),
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                         modifier = Modifier.testTag("viewport_watch_current_button")
@@ -542,7 +552,7 @@ private fun VideoViewport(
                     }
                 } else {
                     Text(
-                        text = "یک شبکه را انتخاب کنید تا با موتور ضد قطع و وصلی پخش شود",
+                        text = "با لمس هر شبکه، روی پورت‌های ۸۰۸۵ و ۵۵۴ به‌صورت خودکار پخش می‌شود",
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextSecondary
                     )
@@ -550,13 +560,12 @@ private fun VideoViewport(
             }
         }
 
-        // Top Telemetry Overlay Bar
         if (playerState.currentUrl.isNotBlank()) {
             Row(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .fillMaxWidth()
-                    .background(Color.Black.copy(alpha = 0.55f))
+                    .background(Color.Black.copy(alpha = 0.58f))
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -567,9 +576,9 @@ private fun VideoViewport(
                     modifier = Modifier.weight(1f)
                 ) {
                     val liveDotColor = when (playerState.status) {
-                        StreamPlaybackStatus.PLAYING -> SignalEmerald
-                        StreamPlaybackStatus.BUFFERING, StreamPlaybackStatus.RECONNECTING -> SignalAmber
-                        StreamPlaybackStatus.ERROR -> SignalCrimson
+                        StreamPlaybackStatus.PLAYING -> BroadcastEmerald
+                        StreamPlaybackStatus.BUFFERING, StreamPlaybackStatus.RECONNECTING -> BroadcastAmber
+                        StreamPlaybackStatus.ERROR -> AlertCoral
                         StreamPlaybackStatus.IDLE -> TextMuted
                     }
                     Box(
@@ -590,27 +599,27 @@ private fun VideoViewport(
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (playerState.videoHeight > 0) {
                         Surface(
-                            color = SignalCyan.copy(alpha = 0.22f),
+                            color = TelemetrySky.copy(alpha = 0.22f),
                             shape = RoundedCornerShape(6.dp)
                         ) {
                             Text(
                                 text = "${playerState.videoHeight}p",
                                 fontFamily = JetBrainsMonoFamily,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = SignalCyan,
+                                color = TelemetrySky,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
                     }
                     Surface(
-                        color = SignalEmerald.copy(alpha = 0.2f),
+                        color = BroadcastEmerald.copy(alpha = 0.2f),
                         shape = RoundedCornerShape(6.dp)
                     ) {
                         Text(
                             text = String.format(Locale.US, "BUF %.1fs", playerState.bufferedSeconds),
                             fontFamily = JetBrainsMonoFamily,
                             style = MaterialTheme.typography.labelSmall,
-                            color = SignalEmerald,
+                            color = BroadcastEmerald,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
@@ -618,24 +627,23 @@ private fun VideoViewport(
             }
         }
 
-        // Buffering / Reconnecting Center Badge
         if (playerState.status == StreamPlaybackStatus.BUFFERING ||
             playerState.status == StreamPlaybackStatus.RECONNECTING
         ) {
             Surface(
-                color = Color.Black.copy(alpha = 0.72f),
+                color = Color.Black.copy(alpha = 0.75f),
                 shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, SignalCyan.copy(alpha = 0.45f))
+                border = BorderStroke(1.dp, BroadcastEmerald.copy(alpha = 0.45f))
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.5.dp, color = SignalCyan)
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.5.dp, color = BroadcastEmerald)
                     Text(
                         text = if (playerState.status == StreamPlaybackStatus.RECONNECTING) {
-                            "تلاش برای اتصال مجدد (#${playerState.reconnectAttempt})…"
+                            "تست جریان بعدی (#${playerState.reconnectAttempt})…"
                         } else {
                             "در حال بافر پایدار…"
                         },
@@ -646,7 +654,7 @@ private fun VideoViewport(
             }
         } else if (playerState.status == StreamPlaybackStatus.ERROR && playerState.errorMessageFa != null) {
             Surface(
-                color = SignalCrimson.copy(alpha = 0.85f),
+                color = AlertCoral.copy(alpha = 0.88f),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.padding(16.dp)
             ) {
@@ -659,13 +667,12 @@ private fun VideoViewport(
             }
         }
 
-        // Bottom Controls Bar
         if (playerState.currentUrl.isNotBlank()) {
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .background(Color.Black.copy(alpha = 0.55f))
+                    .background(Color.Black.copy(alpha = 0.58f))
                     .padding(horizontal = 6.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -700,7 +707,7 @@ private fun VideoViewport(
                         Icon(
                             imageVector = if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
                             contentDescription = if (isFullscreen) "خروج از تمام‌صفحه" else "تمام‌صفحه",
-                            tint = SignalCyan
+                            tint = BroadcastEmerald
                         )
                     }
                 }
@@ -717,8 +724,8 @@ private fun CurrentReceiverChannelStrip(
     onNextChannel: () -> Unit
 ) {
     Surface(
-        color = MidnightCardElevated,
-        border = BorderStroke(1.dp, SignalCyan.copy(alpha = 0.45f)),
+        color = SlateCardElevated,
+        border = BorderStroke(1.dp, BroadcastEmerald.copy(alpha = 0.45f)),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("current_receiver_channel_card")
@@ -733,17 +740,17 @@ private fun CurrentReceiverChannelStrip(
             Icon(
                 imageVector = Icons.Default.Tv,
                 contentDescription = null,
-                tint = SignalEmerald,
+                tint = BroadcastEmerald,
                 modifier = Modifier.size(20.dp)
             )
             Column(modifier = Modifier.weight(1f)) {
                 val titleText = when {
-                    currentChannel == null -> "شبکه فعلی رسیور (آماده پخش)"
+                    currentChannel == null -> "در حال پخش روی تلویزیون"
                     currentChannel.number > 0 && currentChannel.name.isNotBlank() ->
                         "${currentChannel.number} • ${currentChannel.name}"
                     currentChannel.name.isNotBlank() -> currentChannel.name
                     currentChannel.programId.isNotBlank() -> "شبکه #${currentChannel.programId}"
-                    else -> "شبکه فعلی رسیور"
+                    else -> "در حال پخش روی تلویزیون"
                 }
                 Text(
                     text = titleText,
@@ -756,7 +763,7 @@ private fun CurrentReceiverChannelStrip(
                 val meta = listOfNotNull(
                     currentChannel?.satellite?.takeIf { it.isNotBlank() },
                     currentChannel?.transponder?.takeIf { it.isNotBlank() }
-                ).joinToString(" • ").ifBlank { "همگام با شبکه در حال پخش تلویزیون" }
+                ).joinToString(" • ").ifBlank { "همگام با شبکه فعلی رسیور" }
                 Text(
                     text = meta,
                     style = MaterialTheme.typography.labelSmall,
@@ -795,8 +802,8 @@ private fun CurrentReceiverChannelStrip(
             Button(
                 onClick = onWatchCurrent,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = SignalEmerald,
-                    contentColor = MidnightCanvas
+                    containerColor = BroadcastEmerald,
+                    contentColor = ObsidianCanvas
                 ),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 modifier = Modifier
@@ -822,8 +829,8 @@ private fun ChannelFilterChip(
         onClick = onClick,
         label = { Text(label, style = MaterialTheme.typography.labelLarge) },
         colors = FilterChipDefaults.filterChipColors(
-            selectedContainerColor = SignalCyan.copy(alpha = 0.2f),
-            selectedLabelColor = SignalCyan
+            selectedContainerColor = BroadcastEmerald.copy(alpha = 0.2f),
+            selectedLabelColor = BroadcastEmerald
         )
     )
 }
@@ -842,8 +849,8 @@ private fun ChannelRowCard(
             .clip(RoundedCornerShape(14.dp))
             .clickable { onPlayOnPhone() }
             .testTag("channel_card_${channel.number}"),
-        color = if (isPlaying) MidnightCardElevated else MidnightCard,
-        border = BorderStroke(1.dp, if (isPlaying) SignalCyan else MidnightBorder)
+        color = if (isPlaying) SlateCardElevated else SlateCard,
+        border = BorderStroke(1.dp, if (isPlaying) BroadcastEmerald else SlateBorder)
     ) {
         Row(
             modifier = Modifier
@@ -853,14 +860,14 @@ private fun ChannelRowCard(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Surface(
-                color = if (isPlaying) SignalCyan.copy(alpha = 0.2f) else MidnightSurface,
+                color = if (isPlaying) BroadcastEmerald.copy(alpha = 0.2f) else ObsidianSurface,
                 shape = RoundedCornerShape(10.dp)
             ) {
                 Text(
                     text = String.format(Locale.US, "%03d", channel.number),
                     fontFamily = JetBrainsMonoFamily,
                     fontWeight = FontWeight.Bold,
-                    color = if (isPlaying) SignalCyan else TextSecondary,
+                    color = if (isPlaying) BroadcastEmerald else TextSecondary,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
                 )
             }
@@ -882,15 +889,23 @@ private fun ChannelRowCard(
                         Icon(
                             imageVector = Icons.Default.Hd,
                             contentDescription = "HD",
-                            tint = SignalCyan,
+                            tint = TelemetrySky,
                             modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    if (channel.isRadio) {
+                        Icon(
+                            imageVector = Icons.Default.Radio,
+                            contentDescription = "رادیو",
+                            tint = BroadcastEmerald,
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                     if (channel.isScrambled) {
                         Icon(
                             imageVector = Icons.Default.Lock,
                             contentDescription = "کدگذاری شده",
-                            tint = SignalAmber,
+                            tint = BroadcastAmber,
                             modifier = Modifier.size(15.dp)
                         )
                     }
@@ -921,7 +936,7 @@ private fun ChannelRowCard(
                 Icon(
                     imageVector = if (channel.isFavorite) Icons.Default.Star else Icons.Default.StarBorder,
                     contentDescription = "علاقه‌مندی",
-                    tint = if (channel.isFavorite) SignalAmber else TextSecondary
+                    tint = if (channel.isFavorite) BroadcastAmber else TextSecondary
                 )
             }
         }

@@ -18,6 +18,8 @@ interface ReceiverClient {
     suspend fun zapChannel(profile: ReceiverProfile, channel: ChannelItem): Result<String>
     suspend fun tuneTransponder(profile: ReceiverProfile, tp: TransponderItem): Result<Unit>
     suspend fun resolveStreamUrl(profile: ReceiverProfile, channel: ChannelItem?): Result<String>
+    suspend fun resolveStreamCandidates(profile: ReceiverProfile, channel: ChannelItem?): List<String> =
+        listOfNotNull(resolveStreamUrl(profile, channel).getOrNull()).distinct()
     suspend fun disconnect() {}
 }
 
@@ -154,6 +156,11 @@ class ReceiverClientRouter(
     override suspend fun resolveStreamUrl(profile: ReceiverProfile, channel: ChannelItem?): Result<String> {
         val (resolved, client) = resolvedProfile(profile)
         return client.resolveStreamUrl(resolved, channel)
+    }
+
+    override suspend fun resolveStreamCandidates(profile: ReceiverProfile, channel: ChannelItem?): List<String> {
+        val (resolved, client) = resolvedProfile(profile)
+        return client.resolveStreamCandidates(resolved, channel)
     }
 
     override suspend fun disconnect() {

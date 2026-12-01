@@ -7,8 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,28 +17,30 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CastConnected
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.Sensors
-import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SettingsRemote
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -51,33 +52,34 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.data.local.AppSettings
-import com.example.data.model.BufferProfile
 import com.example.data.model.ConnectionStatus
+import com.example.data.model.CurrentChannelInfo
 import com.example.data.model.DiscoveredDevice
 import com.example.data.model.ReceiverProfile
 import com.example.data.network.ScanProgress
+import com.example.ui.theme.AlertCoral
+import com.example.ui.theme.BroadcastAmber
+import com.example.ui.theme.BroadcastEmerald
 import com.example.ui.theme.JetBrainsMonoFamily
-import com.example.ui.theme.MidnightBorder
-import com.example.ui.theme.MidnightCanvas
-import com.example.ui.theme.MidnightCard
-import com.example.ui.theme.MidnightCardElevated
-import com.example.ui.theme.MidnightSurface
-import com.example.ui.theme.SignalCrimson
-import com.example.ui.theme.SignalCyan
-import com.example.ui.theme.SignalEmerald
+import com.example.ui.theme.ObsidianCanvas
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.SlateBorder
+import com.example.ui.theme.SlateCard
+import com.example.ui.theme.SlateCardElevated
+import com.example.ui.theme.TelemetrySky
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ReceiversSettingsScreen(
     connectionStatus: ConnectionStatus,
     savedReceivers: List<ReceiverProfile>,
     scanProgress: ScanProgress,
-    settings: AppSettings,
+    currentReceiverChannel: CurrentChannelInfo? = null,
+    channelCount: Int = 0,
     diagnosticNote: String = "",
     isRunningDiagnostics: Boolean = false,
     onRunDiagnostics: () -> Unit = {},
@@ -87,10 +89,10 @@ fun ReceiversSettingsScreen(
     onConnectDiscovered: (DiscoveredDevice) -> Unit,
     onDisconnect: () -> Unit,
     onDeleteSaved: (ReceiverProfile) -> Unit,
-    onBufferProfileChange: (BufferProfile) -> Unit,
-    onAutoReconnectChange: (Boolean) -> Unit,
-    onWifiLockChange: (Boolean) -> Unit,
-    onPollIntervalChange: (Long) -> Unit,
+    onGoToLiveTv: () -> Unit = {},
+    onGoToRemote: () -> Unit = {},
+    onGoToSignalMeter: () -> Unit = {},
+    onOpenSettingsSheet: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -100,16 +102,16 @@ fun ReceiversSettingsScreen(
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Hero Dish Illustration Card
+        // Hero Broadcast Hub Card
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(148.dp)
-                .clip(RoundedCornerShape(20.dp))
+                .height(176.dp)
+                .clip(RoundedCornerShape(22.dp))
         ) {
             Image(
                 painter = painterResource(id = R.drawable.img_dish_hero),
-                contentDescription = "بنر دیش ماهواره",
+                contentDescription = "بنر دیش ماهواره DishPro",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
@@ -118,62 +120,176 @@ fun ReceiversSettingsScreen(
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, MidnightCanvas.copy(alpha = 0.92f))
+                            colors = listOf(
+                                ObsidianCanvas.copy(alpha = 0.25f),
+                                ObsidianCanvas.copy(alpha = 0.94f)
+                            )
                         )
                     )
             )
             Column(
                 modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(14.dp)
+                    .fillMaxSize()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    text = "اتصال بی‌سیم به رسیور",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = TextPrimary,
-                    fontWeight = FontWeight.Bold
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        color = ObsidianCanvas.copy(alpha = 0.72f),
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(
+                            1.dp,
+                            if (connectionStatus is ConnectionStatus.Connected) BroadcastEmerald else SlateBorder
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (connectionStatus is ConnectionStatus.Connected) BroadcastEmerald
+                                        else BroadcastAmber
+                                    )
+                            )
+                            Text(
+                                text = when (connectionStatus) {
+                                    is ConnectionStatus.Connected ->
+                                        "${connectionStatus.modelInfo.ifBlank { "G-MScreen" }} • ${connectionStatus.pingMs}ms"
+                                    is ConnectionStatus.Connecting -> "در حال اتصال به ${connectionStatus.targetName}…"
+                                    is ConnectionStatus.Error -> "عدم اتصال"
+                                    ConnectionStatus.Disconnected -> "آماده اسکن شبکه"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextPrimary
+                            )
+                        }
+                    }
+
+                    Surface(
+                        color = SlateCard.copy(alpha = 0.85f),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onOpenSettingsSheet() }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Default.Settings, contentDescription = null, tint = BroadcastEmerald, modifier = Modifier.size(16.dp))
+                            Text("تنظیمات", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                        }
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (connectionStatus is ConnectionStatus.Connected) {
+                        val chName = currentReceiverChannel?.name?.takeIf { it.isNotBlank() }
+                        Text(
+                            text = if (chName != null) "در حال پخش: $chName" else "${connectionStatus.receiver.name} متصل شد",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${connectionStatus.receiver.ipAddress} • $channelCount شبکه دریافت شده",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = BroadcastEmerald
+                        )
+                    } else {
+                        Text(
+                            text = "مرکز کنترل هوشمند رسیورهای GX و ALi",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "پخش زنده شبکه، ریموت کنترل کامل و سیگنال‌متر دقیق G-MScreen",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary
+                        )
+                    }
+                }
+            }
+        }
+
+        // Quick Module Shortcuts when Connected
+        if (connectionStatus is ConnectionStatus.Connected) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                HubQuickShortcut(
+                    title = "تلویزیون زنده",
+                    icon = Icons.Default.LiveTv,
+                    accent = BroadcastEmerald,
+                    modifier = Modifier.weight(1f),
+                    onClick = onGoToLiveTv
                 )
-                Text(
-                    text = "پشتیبانی از G-MScreen، استارمکس، مدیااستار، انیگما۲ و لینک‌های مستقیم",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = SignalCyan
+                HubQuickShortcut(
+                    title = "کنترل رسیور",
+                    icon = Icons.Default.SettingsRemote,
+                    accent = TelemetrySky,
+                    modifier = Modifier.weight(1f),
+                    onClick = onGoToRemote
+                )
+                HubQuickShortcut(
+                    title = "دیش و سیگنال",
+                    icon = Icons.Default.Sensors,
+                    accent = BroadcastAmber,
+                    modifier = Modifier.weight(1f),
+                    onClick = onGoToSignalMeter
                 )
             }
         }
 
+        // Connection Error Banner
         if (connectionStatus is ConnectionStatus.Error) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                color = SignalCrimson.copy(alpha = 0.14f),
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, SignalCrimson.copy(alpha = 0.55f))
+                color = AlertCoral.copy(alpha = 0.14f),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, AlertCoral.copy(alpha = 0.55f))
             ) {
                 Text(
                     text = connectionStatus.messageFa,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = SignalCrimson,
-                    modifier = Modifier.padding(12.dp)
+                    color = AlertCoral,
+                    modifier = Modifier.padding(14.dp)
                 )
             }
         }
 
+        // VPN Active Warning
         if (scanProgress.isVpnActive) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                color = com.example.ui.theme.SignalAmber.copy(alpha = 0.14f),
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, com.example.ui.theme.SignalAmber.copy(alpha = 0.5f))
+                color = BroadcastAmber.copy(alpha = 0.14f),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, BroadcastAmber.copy(alpha = 0.5f))
             ) {
                 Text(
-                    text = "هشدار: VPN گوشی روشن است. اگر رسیور پیدا نمی‌شود یا وصل نمی‌شود، VPN را موقتاً خاموش کنید تا شبکه محلی وای‌فای باز شود.",
+                    text = "هشدار: VPN گوشی روشن است. برای اتصال بدون خطا به رسیور داخل شبکه خانگی، VPN را موقتاً خاموش کنید.",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = com.example.ui.theme.SignalAmber,
+                    color = BroadcastAmber,
                     modifier = Modifier.padding(12.dp)
                 )
             }
         }
 
-        // Action Row: Auto LAN Scan + Manual Add
+        // Primary Actions: Wi-Fi Auto Radar + Manual IP Add
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -183,17 +299,17 @@ fun ReceiversSettingsScreen(
                 enabled = !scanProgress.isScanning,
                 modifier = Modifier
                     .weight(1f)
-                    .height(50.dp)
+                    .height(52.dp)
                     .testTag("lan_scan_button"),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = SignalCyan,
-                    contentColor = MidnightCanvas
+                    containerColor = BroadcastEmerald,
+                    contentColor = ObsidianCanvas
                 )
             ) {
                 Icon(Icons.Default.Wifi, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    text = if (scanProgress.isScanning) "در حال اسکن…" else "اسکن شبکه وای‌فای",
+                    text = if (scanProgress.isScanning) "در حال اسکن…" else "اسکن رسیور در وای‌فای",
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -202,23 +318,23 @@ fun ReceiversSettingsScreen(
                 onClick = onOpenAddManual,
                 modifier = Modifier
                     .weight(1f)
-                    .height(50.dp)
+                    .height(52.dp)
                     .testTag("add_receiver_manual_button"),
-                border = BorderStroke(1.dp, SignalCyan.copy(alpha = 0.6f))
+                border = BorderStroke(1.dp, BroadcastEmerald.copy(alpha = 0.65f))
             ) {
-                Icon(Icons.Default.Add, contentDescription = null, tint = SignalCyan, modifier = Modifier.size(18.dp))
+                Icon(Icons.Default.Add, contentDescription = null, tint = BroadcastEmerald, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("افزودن دستی IP", color = SignalCyan, fontWeight = FontWeight.SemiBold)
+                Text("افزودن دستی IP", color = BroadcastEmerald, fontWeight = FontWeight.SemiBold)
             }
         }
 
-        // LAN Scan Progress & Results
+        // Wi-Fi Radar Results Card
         if (scanProgress.isScanning || scanProgress.devices.isNotEmpty() || scanProgress.localIp != null) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                color = MidnightCard,
+                color = SlateCard,
                 shape = RoundedCornerShape(18.dp),
-                border = BorderStroke(1.dp, MidnightBorder)
+                border = BorderStroke(1.dp, SlateBorder)
             ) {
                 Column(
                     modifier = Modifier.padding(14.dp),
@@ -229,13 +345,13 @@ fun ReceiversSettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("دستگاه‌های یافت‌شده در شبکه", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                        Text("رادار دستگاه‌های شبکه", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                         if (scanProgress.localIp != null) {
                             Text(
                                 text = "IP گوشی: ${scanProgress.localIp}",
                                 fontFamily = JetBrainsMonoFamily,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = SignalCyan
+                                color = TelemetrySky
                             )
                         }
                     }
@@ -247,14 +363,14 @@ fun ReceiversSettingsScreen(
                                 .fillMaxWidth()
                                 .height(6.dp)
                                 .clip(RoundedCornerShape(3.dp)),
-                            color = SignalCyan,
-                            trackColor = MidnightSurface
+                            color = BroadcastEmerald,
+                            trackColor = ObsidianSurface
                         )
                     }
 
                     if (!scanProgress.isScanning && scanProgress.devices.isEmpty()) {
                         Text(
-                            text = "دستگاهی با پورت‌های رسیور (20000 / 80 / 554) در این وای‌فای یافت نشد. می‌توانید IP را دستی وارد کنید.",
+                            text = "رسیوری با پورت‌های 20000 / 8000 / 19620 / 80 / 554 پیدا نشد. مطمئن شوید گزینه G-MScreen یا Sat2IP در رسیور روشن است و برنامه رسمی G-MScreen بسته است.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextSecondary
                         )
@@ -263,10 +379,10 @@ fun ReceiversSettingsScreen(
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(14.dp))
                                     .clickable { onConnectDiscovered(dev) },
-                                color = MidnightSurface,
-                                border = BorderStroke(1.dp, MidnightBorder)
+                                color = ObsidianSurface,
+                                border = BorderStroke(1.dp, SlateBorder)
                             ) {
                                 Row(
                                     modifier = Modifier.padding(12.dp),
@@ -279,15 +395,21 @@ fun ReceiversSettingsScreen(
                                             text = "${dev.ipAddress}:${dev.openPort} • ${dev.latencyMs}ms",
                                             fontFamily = JetBrainsMonoFamily,
                                             style = MaterialTheme.typography.labelMedium,
-                                            color = SignalEmerald
+                                            color = BroadcastEmerald
                                         )
                                     }
-                                    Text(
-                                        text = "اتصال",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = SignalCyan,
-                                        fontWeight = FontWeight.Bold
-                                    )
+                                    Surface(
+                                        color = BroadcastEmerald.copy(alpha = 0.16f),
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Text(
+                                            text = "اتصال",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = BroadcastEmerald,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -296,12 +418,12 @@ fun ReceiversSettingsScreen(
             }
         }
 
-        // Saved Receivers List
+        // Saved Receivers Card
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            color = MidnightCard,
+            color = SlateCard,
             shape = RoundedCornerShape(18.dp),
-            border = BorderStroke(1.dp, MidnightBorder)
+            border = BorderStroke(1.dp, SlateBorder)
         ) {
             Column(
                 modifier = Modifier.padding(14.dp),
@@ -311,13 +433,13 @@ fun ReceiversSettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Default.Router, contentDescription = null, tint = SignalCyan)
+                    Icon(Icons.Default.Router, contentDescription = null, tint = BroadcastEmerald)
                     Text("رسیورهای ذخیره‌شده", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                 }
 
                 if (savedReceivers.isEmpty()) {
                     Text(
-                        text = "هنوز رسیوری ذخیره نشده است.",
+                        text = "هنوز رسیوری ذخیره نشده است. برای شروع از دکمه «اسکن رسیور در وای‌فای» استفاده کنید.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextSecondary
                     )
@@ -326,9 +448,9 @@ fun ReceiversSettingsScreen(
                         val isActive = (connectionStatus as? ConnectionStatus.Connected)?.receiver?.id == rec.id
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
-                            color = if (isActive) MidnightCardElevated else MidnightSurface,
+                            color = if (isActive) SlateCardElevated else ObsidianSurface,
                             shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, if (isActive) SignalEmerald else MidnightBorder)
+                            border = BorderStroke(1.dp, if (isActive) BroadcastEmerald else SlateBorder)
                         ) {
                             Row(
                                 modifier = Modifier.padding(12.dp),
@@ -336,28 +458,43 @@ fun ReceiversSettingsScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(rec.name, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        if (isActive) {
+                                            Icon(
+                                                Icons.Default.CheckCircle,
+                                                contentDescription = null,
+                                                tint = BroadcastEmerald,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                        Text(rec.name, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                                    }
                                     Text(
                                         text = "${rec.ipAddress}:${rec.controlPort} • ${rec.protocol.name}",
                                         fontFamily = JetBrainsMonoFamily,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = SignalCyan
+                                        color = TelemetrySky
                                     )
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     if (isActive) {
                                         OutlinedButton(
                                             onClick = onDisconnect,
-                                            border = BorderStroke(1.dp, SignalCrimson.copy(alpha = 0.6f))
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                            border = BorderStroke(1.dp, AlertCoral.copy(alpha = 0.65f))
                                         ) {
-                                            Text("قطع", color = SignalCrimson)
+                                            Text("قطع", color = AlertCoral)
                                         }
                                     } else {
                                         Button(
                                             onClick = { onConnectSaved(rec) },
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                             colors = ButtonDefaults.buttonColors(
-                                                containerColor = SignalCyan,
-                                                contentColor = MidnightCanvas
+                                                containerColor = BroadcastEmerald,
+                                                contentColor = ObsidianCanvas
                                             )
                                         ) {
                                             Icon(Icons.Default.CastConnected, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -376,84 +513,12 @@ fun ReceiversSettingsScreen(
             }
         }
 
-        // Anti-Freeze Streaming & Signal Polling Settings
+        // G-MScreen GX/ALi Single-Client Notice & One-Tap Protocol Tester
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            color = MidnightCard,
+            color = SlateCard,
             shape = RoundedCornerShape(18.dp),
-            border = BorderStroke(1.dp, MidnightBorder)
-        ) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(Icons.Default.Speed, contentDescription = null, tint = SignalEmerald)
-                    Text("تنظیمات پخش بدون قطع و وصلی", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                }
-
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    BufferProfile.entries.forEach { profile ->
-                        FilterChip(
-                            selected = settings.bufferProfile == profile,
-                            onClick = { onBufferProfileChange(profile) },
-                            label = { Text(profile.titleFa) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = SignalEmerald.copy(alpha = 0.2f),
-                                selectedLabelColor = SignalEmerald
-                            )
-                        )
-                    }
-                }
-
-                SettingsToggleRow(
-                    title = "اتصال مجدد خودکار هنگام افت شبکه",
-                    checked = settings.autoReconnect,
-                    onCheckedChange = onAutoReconnectChange
-                )
-
-                SettingsToggleRow(
-                    title = "قفل وای‌فای پرقدرت (جلوگیری از قطع جریان)",
-                    checked = settings.highPerfWifiLock,
-                    onCheckedChange = onWifiLockChange
-                )
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(Icons.Default.Sensors, contentDescription = null, tint = SignalCyan, modifier = Modifier.size(18.dp))
-                    Text("سرعت به‌روزرسانی سیگنال‌متر", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(300L to "۳۰۰ms سریع", 450L to "۴۵۰ms استاندارد", 1000L to "۱۰۰۰ms نرمال").forEach { (ms, label) ->
-                        FilterChip(
-                            selected = settings.signalPollIntervalMs == ms,
-                            onClick = { onPollIntervalChange(ms) },
-                            label = { Text(label) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = SignalCyan.copy(alpha = 0.2f),
-                                selectedLabelColor = SignalCyan
-                            )
-                        )
-                    }
-                }
-            }
-        }
-
-        // Protocol Diagnostics Card
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            color = MidnightCard,
-            shape = RoundedCornerShape(18.dp),
-            border = BorderStroke(1.dp, MidnightBorder)
+            border = BorderStroke(1.dp, SlateBorder)
         ) {
             Column(
                 modifier = Modifier.padding(14.dp),
@@ -464,30 +529,41 @@ fun ReceiversSettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("عیب‌یابی پروتکل رسیور", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Default.Terminal, contentDescription = null, tint = TelemetrySky)
+                        Text("عیب‌یابی و تست پورت رسیور", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                    }
                     OutlinedButton(
                         onClick = onRunDiagnostics,
                         enabled = !isRunningDiagnostics,
-                        border = BorderStroke(1.dp, SignalCyan.copy(alpha = 0.6f))
+                        border = BorderStroke(1.dp, TelemetrySky.copy(alpha = 0.6f))
                     ) {
                         Text(
-                            text = if (isRunningDiagnostics) "در حال تست…" else "تست فریم‌ها و پورت",
-                            color = SignalCyan
+                            text = if (isRunningDiagnostics) "در حال تست…" else "تست پاسخ رسیور",
+                            color = TelemetrySky
                         )
                     }
                 }
+                Text(
+                    text = "نکته مهم: رسیورهای مدیااستار و استارست هم‌زمان فقط به یک برنامه G-MScreen اجازه اتصال می‌دهند. قبل از اتصال در DishPro برنامه رسمی G-MScreen را کامل ببندید.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary
+                )
                 if (diagnosticNote.isNotBlank()) {
                     Surface(
-                        color = MidnightSurface,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, MidnightBorder)
+                        color = ObsidianSurface,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, SlateBorder)
                     ) {
                         Text(
                             text = diagnosticNote,
                             fontFamily = JetBrainsMonoFamily,
                             style = MaterialTheme.typography.labelSmall,
-                            color = SignalCyan,
-                            modifier = Modifier.padding(10.dp)
+                            color = BroadcastEmerald,
+                            modifier = Modifier.padding(12.dp)
                         )
                     }
                 }
@@ -497,29 +573,36 @@ fun ReceiversSettingsScreen(
 }
 
 @Composable
-private fun SettingsToggleRow(
+private fun HubQuickShortcut(
     title: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    accent: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+    Surface(
+        modifier = modifier
+            .height(74.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable { onClick() },
+        color = SlateCard,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f))
     ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyLarge,
-            color = TextPrimary,
-            modifier = Modifier.weight(1f)
-        )
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = MidnightCanvas,
-                checkedTrackColor = SignalCyan
+        Column(
+            modifier = Modifier.padding(8.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Icon(icon, contentDescription = title, tint = accent, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge,
+                color = TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-        )
+        }
     }
 }

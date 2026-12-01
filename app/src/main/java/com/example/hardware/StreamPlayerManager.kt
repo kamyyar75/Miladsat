@@ -60,6 +60,9 @@ class StreamPlayerManager(
     private var autoReconnectEnabled = true
     private var highPerfWifiLockEnabled = true
 
+    private var candidateUrls: List<String> = emptyList()
+    private var candidateIndex: Int = 0
+
     private var wifiLock: WifiManager.WifiLock? = null
     private var reconnectJob: Job? = null
     private var statsJob: Job? = null
@@ -71,7 +74,7 @@ class StreamPlayerManager(
         }
         val wasPlayingUrl = _state.value.currentUrl
         val wasPlayingTitle = _state.value.currentTitle
-        val wasMuted = _state.value.isMuted
+        val wasCandidates = candidateUrls
 
         currentBufferProfile = profile
         releasePlayerOnly()
@@ -88,7 +91,7 @@ class StreamPlayerManager(
 
         val httpFactory = WifiOkHttpDataSource.Factory(
             wifiHelper = wifiHelper,
-            userAgent = "SatLink-STB-Player/1.0"
+            userAgent = "DishPro-STB-Player/2.0"
         )
 
         val extractorsFactory = DefaultExtractorsFactory()
@@ -98,8 +101,8 @@ class StreamPlayerManager(
             )
             .setConstantBitrateSeekingEnabled(true)
 
-        val resilientErrorPolicy = object : DefaultLoadErrorHandlingPolicy(6) {
-            override fun getMinimumLoadableRetryCount(dataType: Int): Int = 8
+        val resilientErrorPolicy = object : DefaultLoadErrorHandlingPolicy(3) {
+            override fun getMinimumLoadableRetryCount(dataType: Int): Int = 3
         }
 
         val mediaSourceFactory = DefaultMediaSourceFactory(context, extractorsFactory)
@@ -113,7 +116,7 @@ class StreamPlayerManager(
             .build()
             .apply {
                 playWhenReady = true
-                volume = if (wasMuted) 0f else 1f
+                volume = if (_state.value.isMuted) 0f else 1f
                 addListener(playerListener)
             }
 
@@ -121,7 +124,8 @@ class StreamPlayerManager(
         startStatsMonitor()
 
         if (wasPlayingUrl.isNotBlank()) {
-            playStream(wasPlayingUrl, wasPlayingTitle)
+            val urlsToUse = if (wasCandidates.isNotEmpty()) wasCandidates else listOf(wasPlayingUrl)
+            playStreamCandidates(urlsToUse, wasPlayingTitle)
         }
         return newPlayer
     }
@@ -146,23 +150,35 @@ class StreamPlayerManager(
     }
 
     fun playStream(url: String, title: String) {
-        val cleanUrl = url.trim()
-        if (cleanUrl.isBlank()) return
-        reconnectJob?.cancel()
+        val clean = url.trim()
+        if (clean.isBlank()) return
+        playStreamCandidates(listOf(clean), title)
+    }
 
+    fun playStreamCandidates(urls: List<String>, title: String) {
+        val cleaned = urls.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (cleaned.isEmpty()) return
+        reconnectJob?.cancel()
+        candidateUrls = cleaned
+        candidateIndex = 0
+        startCandidateAt(0, title, attempt = 0)
+    }
+
+    private fun startCandidateAt(index: Int, title: String, attempt: Int) {
+        val targetUrl = candidateUrls.getOrNull(index) ?: return
         val exo = getOrCreatePlayer(currentBufferProfile)
         acquireWifiLock()
 
         _state.value = _state.value.copy(
-            currentUrl = cleanUrl,
+            currentUrl = targetUrl,
             currentTitle = title,
-            status = StreamPlaybackStatus.BUFFERING,
-            reconnectAttempt = 0,
+            status = if (attempt > 0) StreamPlaybackStatus.RECONNECTING else StreamPlaybackStatus.BUFFERING,
+            reconnectAttempt = attempt,
             errorMessageFa = null
         )
 
         val mediaItem = MediaItem.Builder()
-            .setUri(cleanUrl)
+            .setUri(targetUrl)
             .setLiveConfiguration(
                 MediaItem.LiveConfiguration.Builder()
                     .setMaxPlaybackSpeed(1.04f)
@@ -193,38 +209,61 @@ class StreamPlayerManager(
 
     fun stop() {
         reconnectJob?.cancel()
+        candidateUrls = emptyList()
+        candidateIndex = 0
         player?.stop()
         player?.clearMediaItems()
         releaseWifiLock()
         _state.value = StreamPlayerState(isMuted = _state.value.isMuted)
     }
 
-    private fun scheduleReconnect() {
-        val url = _state.value.currentUrl
+    private fun scheduleReconnectOrNextCandidate() {
         val title = _state.value.currentTitle
-        if (!autoReconnectEnabled || url.isBlank()) return
+        if (_state.value.currentUrl.isBlank()) return
+
+        // First try switching to next stream endpoint candidate (e.g. 8085/player.id -> 8085/id.ts -> rtsp:554)
+        if (candidateIndex + 1 < candidateUrls.size) {
+            candidateIndex++
+            reconnectJob?.cancel()
+            reconnectJob = scope.launch {
+                _state.value = _state.value.copy(
+                    status = StreamPlaybackStatus.RECONNECTING,
+                    reconnectAttempt = candidateIndex,
+                    errorMessageFa = null
+                )
+                delay(250L)
+                startCandidateAt(candidateIndex, title, attempt = candidateIndex)
+            }
+            return
+        }
+
+        if (!autoReconnectEnabled) {
+            _state.value = _state.value.copy(
+                status = StreamPlaybackStatus.ERROR,
+                errorMessageFa = "پخش این شبکه روی پورت استریم رسیور برقرار نشد."
+            )
+            return
+        }
 
         reconnectJob?.cancel()
         reconnectJob = scope.launch {
             val nextAttempt = _state.value.reconnectAttempt + 1
-            if (nextAttempt > 10) {
+            if (nextAttempt > 8) {
                 _state.value = _state.value.copy(
                     status = StreamPlaybackStatus.ERROR,
-                    errorMessageFa = "اتصال پس از ۱۰ تلاش برقرار نشد. آدرس یا وضعیت شبکه را بررسی کنید."
+                    errorMessageFa = "پخش زنده از رسیور دریافت نشد. مطمئن شوید گزینه Sat2IP / Stream در رسیور روشن است."
                 )
                 return@launch
             }
+            candidateIndex = 0
+            val delayMs = (1000L * nextAttempt).coerceAtMost(5000L)
             _state.value = _state.value.copy(
                 status = StreamPlaybackStatus.RECONNECTING,
                 reconnectAttempt = nextAttempt,
                 errorMessageFa = null
             )
-            val delayMs = (1200L * nextAttempt).coerceAtMost(6000L)
             delay(delayMs)
-            val exo = getOrCreatePlayer(currentBufferProfile)
-            exo.setMediaItem(MediaItem.fromUri(url))
-            exo.prepare()
-            exo.playWhenReady = true
+            startCandidateAt(0, title, attempt = nextAttempt)
         }
     }
 
@@ -244,8 +283,8 @@ class StreamPlayerManager(
                     )
                 }
                 Player.STATE_ENDED -> {
-                    if (_state.value.currentUrl.isNotBlank() && autoReconnectEnabled) {
-                        scheduleReconnect()
+                    if (_state.value.currentUrl.isNotBlank()) {
+                        scheduleReconnectOrNextCandidate()
                     } else {
                         _state.value = _state.value.copy(status = StreamPlaybackStatus.IDLE)
                     }
@@ -262,8 +301,8 @@ class StreamPlayerManager(
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            if (autoReconnectEnabled && _state.value.currentUrl.isNotBlank()) {
-                scheduleReconnect()
+            if (_state.value.currentUrl.isNotBlank()) {
+                scheduleReconnectOrNextCandidate()
             } else {
                 _state.value = _state.value.copy(
                     status = StreamPlaybackStatus.ERROR,
@@ -297,7 +336,7 @@ class StreamPlayerManager(
             } else {
                 WifiManager.WIFI_MODE_FULL_HIGH_PERF
             }
-            wifiLock = wm?.createWifiLock(mode, "SatLink:StreamWifiLock")?.apply {
+            wifiLock = wm?.createWifiLock(mode, "DishPro:StreamWifiLock")?.apply {
                 setReferenceCounted(false)
             }
         }
